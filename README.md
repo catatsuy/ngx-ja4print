@@ -1,6 +1,8 @@
-# ngx-ja4print (`ngx_http_ssl_ja4_module`)
+# ngx-ja4print (`ngx_http_ssl_ja4print_module`)
 
 A patchless third-party nginx HTTP module that computes **JA4 TLS client fingerprints** directly from raw ClientHello handshake messages and exposes them as nginx variables (for access logs, headers, routing, etc.).
+
+This is an independent implementation of the JA4 TLS client fingerprint specification, distinct from FoxIO's JA4+ nginx module.
 
 ## Features
 
@@ -49,7 +51,7 @@ sudo make install
 Then load the module at the top level of `nginx.conf`:
 
 ```nginx
-load_module modules/ngx_http_ssl_ja4_module.so;
+load_module modules/ngx_http_ssl_ja4print_module.so;
 ```
 
 ### Building with `cubicdaiya/nginx-build`
@@ -91,28 +93,28 @@ For a dynamic build, add `"dynamic": true` to the entry in `modules.json` (and f
 
 ## Directives
 
-### `ssl_ja4`
+### `ssl_ja4print`
 
-- **Syntax**: `ssl_ja4 on | off;`
-- **Default**: `ssl_ja4 off;`
+- **Syntax**: `ssl_ja4print on | off;`
+- **Default**: `ssl_ja4print off;`
 - **Context**: `http`, `server`
 
 Enables or disables JA4 fingerprint capture and variable output for the `http` or `server` scope.
 
-To prevent silent misconfiguration, `nginx -t` (and startup) fails with an `[emerg]` error if any `$ssl_ja4*` variable is referenced in the configuration while `ssl_ja4 on;` is not enabled in any `server` (or `http`) block. When at least one `server` enables `ssl_ja4 on;`, sharing a common `http`-level `log_format` with plain HTTP servers or `ssl_ja4 off;` servers works normally (those servers evaluate `$ssl_ja4*` to empty).
+To prevent silent misconfiguration, `nginx -t` (and startup) fails with an `[emerg]` error if any `$ssl_ja4print*` variable is referenced in the configuration while `ssl_ja4print on;` is not enabled in any `server` (or `http`) block. When at least one `server` enables `ssl_ja4print on;`, sharing a common `http`-level `log_format` with plain HTTP servers or `ssl_ja4print off;` servers works normally (those servers evaluate `$ssl_ja4print*` to empty).
 
-When multiple `server` blocks share a listening address via SNI or ECH, enabling `ssl_ja4 on;` on any non-default `server` automatically hooks the listening address's `default_server` `SSL_CTX` so ClientHello capture works before SNI/ECH server selection, while each `server` block still respects its own `ssl_ja4 on | off;` setting when variables are evaluated.
+When multiple `server` blocks share a listening address via SNI or ECH, enabling `ssl_ja4print on;` on any non-default `server` automatically hooks the listening address's `default_server` `SSL_CTX` so ClientHello capture works before SNI/ECH server selection, while each `server` block still respects its own `ssl_ja4print on | off;` setting when variables are evaluated.
 
 ## Variables
 
 | Variable | Description | Example |
 |---|---|---|
-| `$ssl_ja4` | Standard JA4 fingerprint (sorted ciphers & extensions, truncated SHA-256) | `t13d1516h2_8daaf6152771_e5627efa2ab1` |
-| `$ssl_ja4_r` | Sorted raw format (for debugging / Wireshark comparison) | `t13d1516h2_002f,0035,..._0005,000a,..._0403,0804,...` |
-| `$ssl_ja4_o` | Original wire order, hashed (includes SNI `0000` and ALPN `0010` per spec) | `t13d1516h2_acb858a92679_18f69afefd3d` |
-| `$ssl_ja4_ro` | Original wire order, raw format | `t13d1516h2_1301,1302,..._001b,0000,..._0403,0804,...` |
+| `$ssl_ja4print` | Standard JA4 fingerprint (sorted ciphers & extensions, truncated SHA-256) | `t13d1516h2_8daaf6152771_e5627efa2ab1` |
+| `$ssl_ja4print_r` | Sorted raw format (for debugging / Wireshark comparison) | `t13d1516h2_002f,0035,..._0005,000a,..._0403,0804,...` |
+| `$ssl_ja4print_o` | Original wire order, hashed (includes SNI `0000` and ALPN `0010` per spec) | `t13d1516h2_acb858a92679_18f69afefd3d` |
+| `$ssl_ja4print_ro` | Original wire order, raw format | `t13d1516h2_1301,1302,..._001b,0000,..._0403,0804,...` |
 
-On plain HTTP connections, when `ssl_ja4 off;`, or if ClientHello could not be parsed, these variables evaluate to empty (`""` with `log_format ... escape=json`, or `-` in default nginx `log_format`).
+On plain HTTP connections, when `ssl_ja4print off;`, or if ClientHello could not be parsed, these variables evaluate to empty (`""` with `log_format ... escape=json`, or `-` in default nginx `log_format`).
 
 ## Configuration Example (JSON Access Log)
 
@@ -130,13 +132,13 @@ http {
         '"ech_status":"$ssl_ech_status",'
         '"ech_outer":"$ssl_ech_outer_server_name",'
         '"session_reused":"$ssl_session_reused",'
-        '"ja4":"$ssl_ja4"}';
+        '"ja4":"$ssl_ja4print"}';
 
     access_log /var/log/nginx/access.log json;
 
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ech_file /etc/nginx/ech/ech.pem;
-    ssl_ja4 on;
+    ssl_ja4print on;
 
     server {
         listen 443 ssl default_server;
@@ -183,10 +185,10 @@ http {
 ### ECH (Encrypted Client Hello)
 
 - In ECH shared-mode (`ssl_ech_file` configured on nginx), OpenSSL 4.1.1 invokes `msg_callback` once for the **wire Outer ClientHello** before decrypting the Inner ClientHello internally. OpenSSL's public API does not expose raw decrypted Inner ClientHello bytes.
-- Accordingly, `$ssl_ja4*` reflects the **Outer ClientHello** seen on the wire (including the `0xfe0d` ECH extension), which matches passive network observers such as Wireshark and WAFs.
-- If a client omits Outer SNI (`no_outer_sni`), `ja4_a[3]` is `i` per the Outer ClientHello wire bytes. Logging nginx's built-in `$ssl_ech_status` and `$ssl_ech_outer_server_name` alongside `$ssl_ja4` makes ECH state unambiguous in access logs.
+- Accordingly, `$ssl_ja4print*` reflects the **Outer ClientHello** seen on the wire (including the `0xfe0d` ECH extension), which matches passive network observers such as Wireshark and WAFs.
+- If a client omits Outer SNI (`no_outer_sni`), `ja4_a[3]` is `i` per the Outer ClientHello wire bytes. Logging nginx's built-in `$ssl_ech_status` and `$ssl_ech_outer_server_name` alongside `$ssl_ja4print` makes ECH state unambiguous in access logs.
 - On HelloRetryRequest (HRR), detaching `msg_callback` immediately after ClientHello #1 preserves the initial ClientHello fingerprint and avoids per-record callback overhead for the rest of the connection.
-- In ECH split-mode backend deployments (`$ssl_ech_status = BACKEND`), the wire ClientHello is the Inner ClientHello, so `$ssl_ja4*` fingerprints it directly.
+- In ECH split-mode backend deployments (`$ssl_ech_status = BACKEND`), the wire ClientHello is the Inner ClientHello, so `$ssl_ja4print*` fingerprints it directly.
 
 ### TLS 1.3 PSK Session Resumption
 
@@ -196,7 +198,7 @@ http {
 
 ### Callback Ownership Note
 
-- OpenSSL's public API does not provide `SSL_CTX_get_msg_callback()`, so `ssl_ja4 on;` assumes no other third-party module installs a competing `SSL_CTX_set_msg_callback()` on the same `SSL_CTX`. When `ssl_ja4 off;` across all servers on a listener, this module does not touch `SSL_CTX_set_msg_callback()`.
+- OpenSSL's public API does not provide `SSL_CTX_get_msg_callback()`, so `ssl_ja4print on;` assumes no other third-party module installs a competing `SSL_CTX_set_msg_callback()` on the same `SSL_CTX`. When `ssl_ja4print off;` across all servers on a listener, this module does not touch `SSL_CTX_set_msg_callback()`.
 
 ## Testing & Formatting
 

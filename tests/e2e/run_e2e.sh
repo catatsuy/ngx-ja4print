@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end verification script for ngx_http_ssl_ja4_module.
+# End-to-end verification script for ngx_http_ssl_ja4print_module.
 # Environment variables:
 #   NGINX_BIN          Path to nginx binary (required)
 #   OPENSSL_PREFIX     Path to OpenSSL/LibreSSL install prefix (required)
-#   DYNAMIC_MODULE_SO  Optional path to ngx_http_ssl_ja4_module.so
+#   DYNAMIC_MODULE_SO  Optional path to ngx_http_ssl_ja4print_module.so
 #   QUIC_CLIENT_BIN    Optional prebuilt quic_h3_client binary (used when
 #                      OPENSSL_PREFIX lacks OpenSSL's QUIC client API, e.g. LibreSSL)
 
@@ -116,10 +116,10 @@ http {
         '"uri":"\$request_uri",'
         '"sni":"\$ssl_server_name",'
         '"sess_reused":"\$ssl_session_reused",'
-        '"ja4":"\$ssl_ja4",'
-        '"ja4_r":"\$ssl_ja4_r",'
-        '"ja4_o":"\$ssl_ja4_o",'
-        '"ja4_ro":"\$ssl_ja4_ro"}';
+        '"ja4":"\$ssl_ja4print",'
+        '"ja4_r":"\$ssl_ja4print_r",'
+        '"ja4_o":"\$ssl_ja4print_o",'
+        '"ja4_ro":"\$ssl_ja4print_ro"}';
 
     access_log ${WORK_DIR}/logs/access.log json;
 
@@ -132,9 +132,9 @@ http {
     server {
         listen 127.0.0.1:19080;
         server_name plain.example.com;
-        ssl_ja4 on;
+        ssl_ja4print on;
         location / {
-            return 200 "plain ja4=[\$ssl_ja4] ja4_r=[\$ssl_ja4_r] ja4_o=[\$ssl_ja4_o] ja4_ro=[\$ssl_ja4_ro]\n";
+            return 200 "plain ja4=[\$ssl_ja4print] ja4_r=[\$ssl_ja4print_r] ja4_o=[\$ssl_ja4print_o] ja4_ro=[\$ssl_ja4print_ro]\n";
         }
     }
 
@@ -144,11 +144,11 @@ http {
         http2 on;
         http3 on;
         server_name public.example.com;
-        ssl_ja4 on;
+        ssl_ja4print on;
         ssl_certificate ${WORK_DIR}/certs/public.crt;
         ssl_certificate_key ${WORK_DIR}/certs/public.key;
         location / {
-            return 200 "srv=public proto=\$server_protocol reused=\$ssl_session_reused ${ECH_RESP_FIELDS}ja4=\$ssl_ja4 ja4_o=\$ssl_ja4_o\n";
+            return 200 "srv=public proto=\$server_protocol reused=\$ssl_session_reused ${ECH_RESP_FIELDS}ja4=\$ssl_ja4print ja4_o=\$ssl_ja4print_o\n";
         }
     }
 
@@ -158,33 +158,33 @@ http {
         http2 on;
         http3 on;
         server_name secret.example.com;
-        ssl_ja4 on;
+        ssl_ja4print on;
         ssl_certificate ${WORK_DIR}/certs/secret.crt;
         ssl_certificate_key ${WORK_DIR}/certs/secret.key;
         location / {
-            return 200 "srv=secret proto=\$server_protocol reused=\$ssl_session_reused ${ECH_RESP_FIELDS}ja4=\$ssl_ja4 ja4_o=\$ssl_ja4_o\n";
+            return 200 "srv=secret proto=\$server_protocol reused=\$ssl_session_reused ${ECH_RESP_FIELDS}ja4=\$ssl_ja4print ja4_o=\$ssl_ja4print_o\n";
         }
     }
 
     server {
         listen 127.0.0.1:19445 ssl default_server;
         server_name off.example.com;
-        ssl_ja4 off;
+        ssl_ja4print off;
         ssl_certificate ${WORK_DIR}/certs/public.crt;
         ssl_certificate_key ${WORK_DIR}/certs/public.key;
         location / {
-            return 200 "srv=off ja4=[\$ssl_ja4]\n";
+            return 200 "srv=off ja4=[\$ssl_ja4print]\n";
         }
     }
 
     server {
         listen 127.0.0.1:19445 ssl;
         server_name on.example.com;
-        ssl_ja4 on;
+        ssl_ja4print on;
         ssl_certificate ${WORK_DIR}/certs/secret.crt;
         ssl_certificate_key ${WORK_DIR}/certs/secret.key;
         location / {
-            return 200 "srv=on ja4=[\$ssl_ja4]\n";
+            return 200 "srv=on ja4=[\$ssl_ja4print]\n";
         }
     }
 }
@@ -290,7 +290,7 @@ else:
     print(f"PASS [JSON access log]: validated {len(entries)} JSON log lines (HTTP/2 ja4={h2[0]['ja4']})")
 PY
 
-# 10. Verify nginx -t rejects $ssl_ja4* usage when ssl_ja4 on; is not enabled anywhere
+# 10. Verify nginx -t rejects $ssl_ja4print* usage when ssl_ja4print on; is not enabled anywhere
 cat > "${WORK_DIR}/nginx-missing-enable-log.conf" <<EOF
 ${LOAD_MODULE_LINE}
 worker_processes 1;
@@ -298,7 +298,7 @@ pid ${WORK_DIR}/nginx-test.pid;
 error_log ${WORK_DIR}/logs/error-test.log notice;
 events { worker_connections 16; }
 http {
-    log_format json escape=json '{"ja4":"\$ssl_ja4"}';
+    log_format json escape=json '{"ja4":"\$ssl_ja4print"}';
     server {
         listen 127.0.0.1:19446 ssl;
         ssl_certificate ${WORK_DIR}/certs/public.crt;
@@ -312,10 +312,10 @@ ERR_OUT="$("${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-missing-enable-
 ERR_RC=$?
 set -e
 if [ "${ERR_RC}" -eq 0 ]; then
-  echo "FAIL [nginx -t missing ssl_ja4 on in log_format]: expected non-zero exit code" >&2
+  echo "FAIL [nginx -t missing ssl_ja4print on in log_format]: expected non-zero exit code" >&2
   exit 1
 fi
-assert_match "nginx -t rejects \$ssl_ja4 without ssl_ja4 on" "${ERR_OUT}" 'ssl_ja4: "\$ssl_ja4" variable is used, but "ssl_ja4 on;" is not enabled'
+assert_match "nginx -t rejects \$ssl_ja4print without ssl_ja4print on" "${ERR_OUT}" 'ssl_ja4print: "\$ssl_ja4print" variable is used, but "ssl_ja4print on;" is not enabled'
 
 cat > "${WORK_DIR}/nginx-missing-enable-var.conf" <<EOF
 ${LOAD_MODULE_LINE}
@@ -328,7 +328,7 @@ http {
         listen 127.0.0.1:19446 ssl;
         ssl_certificate ${WORK_DIR}/certs/public.crt;
         ssl_certificate_key ${WORK_DIR}/certs/public.key;
-        location / { return 200 "\$ssl_ja4_r\n"; }
+        location / { return 200 "\$ssl_ja4print_r\n"; }
     }
 }
 EOF
@@ -337,10 +337,10 @@ ERR_OUT="$("${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-missing-enable-
 ERR_RC=$?
 set -e
 if [ "${ERR_RC}" -eq 0 ]; then
-  echo "FAIL [nginx -t missing ssl_ja4 on in return]: expected non-zero exit code" >&2
+  echo "FAIL [nginx -t missing ssl_ja4print on in return]: expected non-zero exit code" >&2
   exit 1
 fi
-assert_match "nginx -t rejects \$ssl_ja4_r without ssl_ja4 on" "${ERR_OUT}" 'ssl_ja4: "\$ssl_ja4_r" variable is used, but "ssl_ja4 on;" is not enabled'
+assert_match "nginx -t rejects \$ssl_ja4print_r without ssl_ja4print on" "${ERR_OUT}" 'ssl_ja4print: "\$ssl_ja4print_r" variable is used, but "ssl_ja4print on;" is not enabled'
 
 cat > "${WORK_DIR}/nginx-unused.conf" <<EOF
 ${LOAD_MODULE_LINE}
@@ -358,6 +358,6 @@ http {
 }
 EOF
 "${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-unused.conf" -t >/dev/null 2>&1
-echo "PASS [nginx -t allows dormant module when neither ssl_ja4 on nor \$ssl_ja4* is used]"
+echo "PASS [nginx -t allows dormant module when neither ssl_ja4print on nor \$ssl_ja4print* is used]"
 
 echo "All E2E tests passed!"
