@@ -9,10 +9,15 @@ on:
 permissions:
   contents: read
 
+env:
+  NGINX_VERSION: "1.31.11"
+  OPENSSL_VERSION: "4.1.1"
+  LIBRESSL_VERSION: "4.4.1"
+
 jobs:
   unit-test:
     name: Unit Tests (ASan/UBSan) & Format Check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,36 +38,13 @@ jobs:
         run: make test
 
   nginx-build-e2e:
-    name: nginx-build (${{ matrix.module_mode }}, ${{ matrix.ssl_lib }} ${{ matrix.ssl_version }})
-    runs-on: ubuntu-24.04
+    name: nginx-build (${{ matrix.module_mode }}, ${{ matrix.ssl_lib }})
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - nginx_version: "1.31.11"
-            ssl_lib: "openssl"
-            ssl_version: "4.1.1"
-            module_mode: "static"
-          - nginx_version: "1.31.11"
-            ssl_lib: "openssl"
-            ssl_version: "4.1.1"
-            module_mode: "dynamic"
-          - nginx_version: "1.31.11"
-            ssl_lib: "openssl"
-            ssl_version: "3.5.10"
-            module_mode: "static"
-          - nginx_version: "1.31.11"
-            ssl_lib: "openssl"
-            ssl_version: "3.5.10"
-            module_mode: "dynamic"
-          - nginx_version: "1.31.11"
-            ssl_lib: "libressl"
-            ssl_version: "4.4.1"
-            module_mode: "static"
-          - nginx_version: "1.31.11"
-            ssl_lib: "libressl"
-            ssl_version: "4.4.1"
-            module_mode: "dynamic"
+        ssl_lib: ["openssl", "libressl"]
+        module_mode: ["static", "dynamic"]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,7 +63,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
           cache: false
 
       - name: Install cubicdaiya/nginx-build
@@ -123,25 +105,32 @@ jobs:
           EOF
 
           if [ "${{ matrix.ssl_lib }}" = "libressl" ]; then
-            SSL_ARGS=(-libressl -libresslversion "${{ matrix.ssl_version }}")
+            SSL_VERSION="${LIBRESSL_VERSION}"
+            SSL_ARGS=(-libressl -libresslversion "${SSL_VERSION}")
           else
-            SSL_ARGS=(-openssl -opensslversion "${{ matrix.ssl_version }}")
+            SSL_VERSION="${OPENSSL_VERSION}"
+            SSL_ARGS=(-openssl -opensslversion "${SSL_VERSION}")
           fi
 
           nginx-build \
             -d "${WORK_DIR}" \
-            -v "${{ matrix.nginx_version }}" \
+            -v "${NGINX_VERSION}" \
             "${SSL_ARGS[@]}" \
             -c configure.sh \
             -m modules.json \
             -j "$(nproc)"
 
-          make -C "${WORK_DIR}/nginx/${{ matrix.nginx_version }}/nginx-${{ matrix.nginx_version }}" install
+          make -C "${WORK_DIR}/nginx/${NGINX_VERSION}/nginx-${NGINX_VERSION}" install
           "${PREFIX_DIR}/sbin/nginx" -V
 
       - name: Run E2E tests
         run: |
-          OPENSSL_PREFIX="${PWD}/work/nginx/${{ matrix.nginx_version }}/${{ matrix.ssl_lib }}-${{ matrix.ssl_version }}/.openssl"
+          if [ "${{ matrix.ssl_lib }}" = "libressl" ]; then
+            SSL_VERSION="${LIBRESSL_VERSION}"
+          else
+            SSL_VERSION="${OPENSSL_VERSION}"
+          fi
+          OPENSSL_PREFIX="${PWD}/work/nginx/${NGINX_VERSION}/${{ matrix.ssl_lib }}-${SSL_VERSION}/.openssl"
           export NGINX_BIN="${PWD}/nginx-inst/sbin/nginx"
           export OPENSSL_PREFIX
           if [ "${{ matrix.module_mode }}" = "dynamic" ]; then

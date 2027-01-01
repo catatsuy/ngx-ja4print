@@ -2,5 +2,55 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "minimumReleaseAge": "2 days",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "extractVersionTemplate": "^release-(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "nginx/nginx",
+      "matchStrings": [
+        "NGINX_VERSION:\\s*\"(?<currentValue>[0-9.]+)\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "extractVersionTemplate": "^openssl-(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "openssl/openssl",
+      "matchStrings": [
+        "OPENSSL_VERSION:\\s*\"(?<currentValue>[0-9.]+)\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "extractVersionTemplate": "^v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "libressl/portable",
+      "matchStrings": [
+        "LIBRESSL_VERSION:\\s*\"(?<currentValue>[0-9.]+)\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "datasourceTemplate": "golang-version",
+      "depNameTemplate": "go",
+      "matchStrings": [
+        "go-version:\\s*\"?(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"?"
+      ]
+    }
   ]
 }

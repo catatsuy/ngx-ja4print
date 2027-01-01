@@ -24,8 +24,8 @@ static int g_fail = 0;
 
 #define ASSERT_STREQ(actual, expected, msg)                                 \
   do {                                                                      \
-    const char *_a = (actual);                                              \
-    const char *_e = (expected);                                            \
+    const char* _a = (actual);                                              \
+    const char* _e = (expected);                                            \
     if (_a == NULL || _e == NULL || strcmp(_a, _e) != 0) {                  \
       fprintf(stderr, "FAIL [%s:%d]: %s\n  actual:   %s\n  expected: %s\n", \
               __FILE__, __LINE__, (msg), _a ? _a : "(null)",                \
@@ -52,31 +52,31 @@ static int g_fail = 0;
 /* ---- Dynamic byte buffer builder for synthetic ClientHello messages ---- */
 
 typedef struct {
-  uint8_t *data;
+  uint8_t* data;
   size_t len;
   size_t cap;
 } buf_t;
 
-static void buf_init(buf_t *b) {
+static void buf_init(buf_t* b) {
   b->data = NULL;
   b->len = 0;
   b->cap = 0;
 }
 
-static void buf_free(buf_t *b) {
+static void buf_free(buf_t* b) {
   free(b->data);
   b->data = NULL;
   b->len = 0;
   b->cap = 0;
 }
 
-static void buf_reserve(buf_t *b, size_t add) {
+static void buf_reserve(buf_t* b, size_t add) {
   if (b->len + add > b->cap) {
     size_t ncap = b->cap ? b->cap * 2 : 256;
     while (ncap < b->len + add) {
       ncap *= 2;
     }
-    b->data = (uint8_t *)realloc(b->data, ncap);
+    b->data = (uint8_t*)realloc(b->data, ncap);
     if (b->data == NULL) {
       abort();
     }
@@ -84,18 +84,18 @@ static void buf_reserve(buf_t *b, size_t add) {
   }
 }
 
-static void buf_u8(buf_t *b, uint8_t v) {
+static void buf_u8(buf_t* b, uint8_t v) {
   buf_reserve(b, 1);
   b->data[b->len++] = v;
 }
 
-static void buf_u16(buf_t *b, uint16_t v) {
+static void buf_u16(buf_t* b, uint16_t v) {
   buf_reserve(b, 2);
   b->data[b->len++] = (uint8_t)(v >> 8);
   b->data[b->len++] = (uint8_t)(v & 0xff);
 }
 
-static void buf_bytes(buf_t *b, const void *p, size_t n) {
+static void buf_bytes(buf_t* b, const void* p, size_t n) {
   if (n == 0) {
     return;
   }
@@ -104,14 +104,14 @@ static void buf_bytes(buf_t *b, const void *p, size_t n) {
   b->len += n;
 }
 
-static void buf_ext(buf_t *exts, uint16_t type, const uint8_t *payload,
+static void buf_ext(buf_t* exts, uint16_t type, const uint8_t* payload,
                     uint16_t plen) {
   buf_u16(exts, type);
   buf_u16(exts, plen);
   buf_bytes(exts, payload, plen);
 }
 
-static void buf_ext_sni(buf_t *exts, const char *host) {
+static void buf_ext_sni(buf_t* exts, const char* host) {
   buf_t p;
   size_t hlen = strlen(host);
   buf_init(&p);
@@ -123,8 +123,8 @@ static void buf_ext_sni(buf_t *exts, const char *host) {
   buf_free(&p);
 }
 
-static void buf_ext_alpn_raw(buf_t *exts, const uint8_t *first_val,
-                             uint8_t first_len, const char *second_val) {
+static void buf_ext_alpn_raw(buf_t* exts, const uint8_t* first_val,
+                             uint8_t first_len, const char* second_val) {
   buf_t p;
   size_t slen = second_val ? strlen(second_val) : 0;
   size_t list_len = 1 + (size_t)first_len + (second_val ? (1 + slen) : 0);
@@ -140,13 +140,12 @@ static void buf_ext_alpn_raw(buf_t *exts, const uint8_t *first_val,
   buf_free(&p);
 }
 
-static void buf_ext_alpn_str(buf_t *exts, const char *first,
-                             const char *second) {
-  buf_ext_alpn_raw(exts, (const uint8_t *)first, (uint8_t)strlen(first),
-                   second);
+static void buf_ext_alpn_str(buf_t* exts, const char* first,
+                             const char* second) {
+  buf_ext_alpn_raw(exts, (const uint8_t*)first, (uint8_t)strlen(first), second);
 }
 
-static void buf_ext_supported_versions(buf_t *exts, const uint16_t *vers,
+static void buf_ext_supported_versions(buf_t* exts, const uint16_t* vers,
                                        size_t n) {
   buf_t p;
   size_t i;
@@ -159,7 +158,7 @@ static void buf_ext_supported_versions(buf_t *exts, const uint16_t *vers,
   buf_free(&p);
 }
 
-static void buf_ext_sig_algs(buf_t *exts, const uint16_t *algs, size_t n) {
+static void buf_ext_sig_algs(buf_t* exts, const uint16_t* algs, size_t n) {
   buf_t p;
   size_t i;
   buf_init(&p);
@@ -171,9 +170,9 @@ static void buf_ext_sig_algs(buf_t *exts, const uint16_t *algs, size_t n) {
   buf_free(&p);
 }
 
-static void build_client_hello(buf_t *out, uint16_t legacy_ver,
-                               const uint16_t *ciphers, size_t nciphers,
-                               const buf_t *exts, int include_exts_field) {
+static void build_client_hello(buf_t* out, uint16_t legacy_ver,
+                               const uint16_t* ciphers, size_t nciphers,
+                               const buf_t* exts, int include_exts_field) {
   buf_t body;
   uint8_t random32[32];
   size_t i;
@@ -210,7 +209,7 @@ static void build_client_hello(buf_t *out, uint16_t legacy_ver,
   buf_free(&body);
 }
 
-static void sha256_hex12(const char *s, char out[13]) {
+static void sha256_hex12(const char* s, char out[13]) {
   static const char hex[] = "0123456789abcdef";
   unsigned char d[EVP_MAX_MD_SIZE];
   unsigned int dlen = 0;
@@ -239,7 +238,7 @@ static void test_official_ja4_md_vector(void) {
                            0x0805, 0x0501, 0x0806, 0x0601};
   buf_t exts, ch;
   ja4_status_t st;
-  ja4_parsed_t *p;
+  ja4_parsed_t* p;
   char raw[512], raw_o[512];
   size_t w = 0;
 
@@ -319,7 +318,7 @@ static void test_official_ja4_md_no_sigalgs(void) {
   const uint16_t empty_sigs[] = {
       0x3a3a}; /* Only GREASE inside 0x000d -> 0 sigalgs */
   buf_t exts, ch;
-  ja4_parsed_t *p;
+  ja4_parsed_t* p;
   char raw[512];
 
   buf_init(&exts);
@@ -464,7 +463,7 @@ static void test_firefox_curl_and_http3_quic(void) {
   const uint16_t ff_sigs[] = {0x0403, 0x0503, 0x0603, 0x0804, 0x0805, 0x0806,
                               0x0401, 0x0501, 0x0601, 0x0203, 0x0201};
   buf_t exts, ch;
-  ja4_parsed_t *p;
+  ja4_parsed_t* p;
 
   buf_init(&exts);
   buf_ext_sni(&exts, "mozilla.org");
@@ -480,8 +479,8 @@ static void test_firefox_curl_and_http3_quic(void) {
   buf_ext_supported_versions(&exts, vers13, 2);
   buf_ext_sig_algs(&exts, ff_sigs, sizeof(ff_sigs) / sizeof(ff_sigs[0]));
   buf_ext(&exts, 0x002d, NULL, 0);
-  buf_ext(&exts, 0x001c, NULL, 0);                    /* record_size_limit */
-  buf_ext(&exts, 0xfe0d, (const uint8_t *)"\x00", 1); /* ECH */
+  buf_ext(&exts, 0x001c, NULL, 0);                   /* record_size_limit */
+  buf_ext(&exts, 0xfe0d, (const uint8_t*)"\x00", 1); /* ECH */
 
   build_client_hello(&ch, 0x0303, ff_ciphers,
                      sizeof(ff_ciphers) / sizeof(ff_ciphers[0]), &exts, 1);
@@ -556,13 +555,13 @@ static void test_firefox_curl_and_http3_quic(void) {
 /* ---- Test 5: ALPN edge cases (all 8 JA4.md non-alnum examples +
  * single/empty/absent) ---- */
 
-static void check_alpn_case(const uint8_t *val, size_t vlen, int include_ext,
-                            const char *expected_alpn2, const char *label) {
+static void check_alpn_case(const uint8_t* val, size_t vlen, int include_ext,
+                            const char* expected_alpn2, const char* label) {
   const uint16_t ciphers[] = {0x1301};
   const uint16_t vers[] = {0x0304};
   buf_t exts, ch;
-  ja4_parsed_t *p;
-  const char *fp;
+  ja4_parsed_t* p;
+  const char* fp;
 
   buf_init(&exts);
   buf_ext_supported_versions(&exts, vers, 1);
@@ -585,12 +584,12 @@ static void check_alpn_case(const uint8_t *val, size_t vlen, int include_ext,
 
 static void test_alpn_edge_cases(void) {
   check_alpn_case(NULL, 0, 0, "00", "ALPN absent -> 00");
-  check_alpn_case((const uint8_t *)"", 0, 1, "00",
+  check_alpn_case((const uint8_t*)"", 0, 1, "00",
                   "ALPN empty first entry -> 00");
-  check_alpn_case((const uint8_t *)"a", 1, 1, "aa",
+  check_alpn_case((const uint8_t*)"a", 1, 1, "aa",
                   "ALPN single char 'a' -> aa");
-  check_alpn_case((const uint8_t *)"h2", 2, 1, "h2", "ALPN h2 -> h2");
-  check_alpn_case((const uint8_t *)"http/1.1", 8, 1, "h1",
+  check_alpn_case((const uint8_t*)"h2", 2, 1, "h2", "ALPN h2 -> h2");
+  check_alpn_case((const uint8_t*)"http/1.1", 8, 1, "h1",
                   "ALPN http/1.1 -> h1");
 
   /* Exact 8 examples from FoxIO-LLC/ja4 technical_details/JA4.md */
@@ -623,7 +622,7 @@ static void test_alpn_edge_cases(void) {
 static void test_sni_and_empty_ext_cases(void) {
   const uint16_t ciphers[] = {0x002f};
   buf_t exts, ch;
-  ja4_parsed_t *p;
+  ja4_parsed_t* p;
 
   /* IPv4 literal in SNI -> 'i' */
   buf_init(&exts);
@@ -709,7 +708,7 @@ static void test_sni_and_empty_ext_cases(void) {
   {
     const struct {
       uint16_t ver;
-      const char *code;
+      const char* code;
     } vcases[] = {{0x0304, "13"}, {0x0303, "12"}, {0x0302, "11"},
                   {0x0301, "10"}, {0x0300, "s3"}, {0x0002, "s2"},
                   {0x0399, "00"}};
@@ -772,10 +771,10 @@ static void test_sni_and_empty_ext_cases(void) {
 static void test_over_99_cap_and_large_lists(void) {
   uint16_t ciphers[300];
   buf_t exts, ch;
-  ja4_parsed_t *p;
+  ja4_parsed_t* p;
   size_t i, raw_sz, w = 0;
-  char *raw = NULL;
-  char *raw_o = NULL;
+  char* raw = NULL;
+  char* raw_o = NULL;
 
   for (i = 0; i < 300; i++) {
     /* Guaranteed non-GREASE values: 0x0100 + i (high byte 0x01..0x02, low byte
@@ -801,7 +800,7 @@ static void test_over_99_cap_and_large_lists(void) {
   ASSERT_TRUE(ja4_get_fingerprint_o(p) != NULL, "large JA4_o computed");
 
   raw_sz = ja4_raw_len(p) + 1;
-  raw = (char *)malloc(raw_sz);
+  raw = (char*)malloc(raw_sz);
   ASSERT_TRUE(raw != NULL, "alloc raw");
   ASSERT_EQ_INT(ja4_format_raw(p, raw, raw_sz, &w), JA4_OK,
                 "large JA4_r formatted");
@@ -811,7 +810,7 @@ static void test_over_99_cap_and_large_lists(void) {
               "large JA4_r sorted ascending");
 
   raw_sz = ja4_raw_o_len(p) + 1;
-  raw_o = (char *)malloc(raw_sz);
+  raw_o = (char*)malloc(raw_sz);
   ASSERT_TRUE(raw_o != NULL, "alloc raw_o");
   ASSERT_EQ_INT(ja4_format_raw_o(p, raw_o, raw_sz, &w), JA4_OK,
                 "large JA4_ro formatted");
@@ -834,7 +833,7 @@ static void test_malformed_and_truncated(void) {
   const uint16_t sigs[] = {0x0403, 0x0804};
   buf_t exts, ch;
   ja4_status_t st;
-  ja4_parsed_t *p;
+  ja4_parsed_t* p;
   size_t cut;
 
   /* NULL / short / wrong handshake type */
@@ -871,7 +870,7 @@ static void test_malformed_and_truncated(void) {
     /* 2) Truncation WITH adjusted 3-byte handshake length (tests inner bounds!)
      */
     if (cut >= 4) {
-      uint8_t *copy = (uint8_t *)malloc(cut);
+      uint8_t* copy = (uint8_t*)malloc(cut);
       size_t blen = cut - 4;
       memcpy(copy, ch.data, cut);
       copy[1] = (uint8_t)((blen >> 16) & 0xff);
@@ -891,7 +890,7 @@ static void test_malformed_and_truncated(void) {
 
   /* Trailing extra byte beyond declared handshake length */
   {
-    uint8_t *extra = (uint8_t *)malloc(ch.len + 1);
+    uint8_t* extra = (uint8_t*)malloc(ch.len + 1);
     memcpy(extra, ch.data, ch.len);
     extra[ch.len] = 0x00;
     p = ja4_parse_client_hello(extra, ch.len + 1, JA4_PROTO_TCP, &st);

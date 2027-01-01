@@ -37,7 +37,7 @@ struct ja4_parsed {
   uint16_t* sigalgs;
 };
 
-static const char kHexLower[16] = "0123456789abcdef";
+static const char kHexLower[] = "0123456789abcdef";
 
 static inline uint16_t read_u16_be(const uint8_t* p) {
   return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);

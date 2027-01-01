@@ -4,6 +4,7 @@ ColumnLimit: 80
 IndentWidth: 2
 UseTab: Never
 PointerAlignment: Left
+DerivePointerAlignment: false
 AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
