@@ -46,11 +46,26 @@
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yml$/"
       ],
-      "datasourceTemplate": "golang-version",
-      "depNameTemplate": "go",
+      "extractVersionTemplate": "^v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "cubicdaiya/nginx-build",
+      "versioningTemplate": "semver",
       "matchStrings": [
-        "go-version:\\s*\"?(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"?"
+        "NGINX_BUILD_VERSION:\\s*\"(?<currentValue>[0-9.]+)\""
       ]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchDatasources": [
+        "github-releases"
+      ],
+      "matchPackageNames": [
+        "cubicdaiya/nginx-build"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": false
     }
   ]
 }
