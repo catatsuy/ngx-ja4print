@@ -11,7 +11,7 @@ ifneq ($(OPENSSL_PREFIX),/usr)
 endif
 
 LDLIBS = -lcrypto
-FORMAT_FILES = src/ja4_parser.h src/ja4_parser.c src/ngx_http_ssl_ja4_module.c \
+FORMAT_FILES = src/ja4_parser.h src/ja4_parser.c src/ngx_http_ssl_ja4print_module.c \
                tests/test_ja4_parser.c tests/e2e/quic_h3_client.c \
                tests/e2e/tls_ech_client.c tests/e2e/tls_psk_client.c
 

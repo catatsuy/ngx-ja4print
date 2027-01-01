@@ -134,6 +134,6 @@ jobs:
           export NGINX_BIN="${PWD}/nginx-inst/sbin/nginx"
           export OPENSSL_PREFIX
           if [ "${{ matrix.module_mode }}" = "dynamic" ]; then
-            export DYNAMIC_MODULE_SO="${PWD}/nginx-inst/modules/ngx_http_ssl_ja4_module.so"
+            export DYNAMIC_MODULE_SO="${PWD}/nginx-inst/modules/ngx_http_ssl_ja4print_module.so"
           fi
           ./tests/e2e/run_e2e.sh

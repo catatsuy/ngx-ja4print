@@ -1,7 +1,7 @@
-ngx_addon_name=ngx_http_ssl_ja4_module
+ngx_addon_name=ngx_http_ssl_ja4print_module
 
 JA4_SRCS="$ngx_addon_dir/src/ja4_parser.c \
-          $ngx_addon_dir/src/ngx_http_ssl_ja4_module.c"
+          $ngx_addon_dir/src/ngx_http_ssl_ja4print_module.c"
 JA4_DEPS="$ngx_addon_dir/src/ja4_parser.h"
 
 if test -n "$ngx_module_link"; then
