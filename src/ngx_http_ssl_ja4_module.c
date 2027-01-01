@@ -172,8 +172,17 @@ static ngx_int_t ngx_http_ssl_ja4_add_variables(ngx_conf_t* cf) {
   return NGX_OK;
 }
 
+static int ngx_http_ssl_ja4_is_ja4_var(const ngx_str_t* name) {
+  for (ngx_http_variable_t* v = ngx_http_ssl_ja4_vars; v->name.len; v++) {
+    if (name->len == v->name.len &&
+        ngx_strncmp(name->data, v->name.data, name->len) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static ngx_int_t ngx_http_ssl_ja4_postconfiguration(ngx_conf_t* cf) {
-#if (NGX_HTTP_SSL)
   ngx_http_core_main_conf_t* cmcf =
       ngx_http_conf_get_module_main_conf(cf, ngx_http_core_module);
   if (cmcf == NULL) {
@@ -192,9 +201,20 @@ static ngx_int_t ngx_http_ssl_ja4_postconfiguration(ngx_conf_t* cf) {
   }
 
   if (!any_enabled) {
+    ngx_http_variable_t* vars = cmcf->variables.elts;
+    for (ngx_uint_t i = 0; i < cmcf->variables.nelts; i++) {
+      if (ngx_http_ssl_ja4_is_ja4_var(&vars[i].name)) {
+        ngx_log_error(NGX_LOG_EMERG, cf->log, 0,
+                      "ssl_ja4: \"$%V\" variable is used, but \"ssl_ja4 on;\" "
+                      "is not enabled",
+                      &vars[i].name);
+        return NGX_ERROR;
+      }
+    }
     return NGX_OK;
   }
 
+#if (NGX_HTTP_SSL)
   if (ngx_http_ssl_ja4_ex_index == -1) {
     ngx_http_ssl_ja4_ex_index =
         SSL_get_ex_new_index(0, NULL, NULL, NULL, ngx_http_ssl_ja4_ex_free);
@@ -252,9 +272,13 @@ static ngx_int_t ngx_http_ssl_ja4_postconfiguration(ngx_conf_t* cf) {
       ngx_http_ssl_ja4_attach_ctx(sscf);
     }
   }
-#endif  // NGX_HTTP_SSL
-
   return NGX_OK;
+#else
+  ngx_log_error(NGX_LOG_EMERG, cf->log, 0,
+                "ssl_ja4: \"ssl_ja4 on;\" requires nginx to be built with "
+                "--with-http_ssl_module");
+  return NGX_ERROR;
+#endif  // NGX_HTTP_SSL
 }
 
 static ngx_int_t ngx_http_ssl_ja4_variable(ngx_http_request_t* r,

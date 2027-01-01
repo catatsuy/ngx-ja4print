@@ -290,4 +290,74 @@ else:
     print(f"PASS [JSON access log]: validated {len(entries)} JSON log lines (HTTP/2 ja4={h2[0]['ja4']})")
 PY
 
+# 10. Verify nginx -t rejects $ssl_ja4* usage when ssl_ja4 on; is not enabled anywhere
+cat > "${WORK_DIR}/nginx-missing-enable-log.conf" <<EOF
+${LOAD_MODULE_LINE}
+worker_processes 1;
+pid ${WORK_DIR}/nginx-test.pid;
+error_log ${WORK_DIR}/logs/error-test.log notice;
+events { worker_connections 16; }
+http {
+    log_format json escape=json '{"ja4":"\$ssl_ja4"}';
+    server {
+        listen 127.0.0.1:19446 ssl;
+        ssl_certificate ${WORK_DIR}/certs/public.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/public.key;
+        location / { return 200 "ok\n"; }
+    }
+}
+EOF
+set +e
+ERR_OUT="$("${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-missing-enable-log.conf" -t 2>&1)"
+ERR_RC=$?
+set -e
+if [ "${ERR_RC}" -eq 0 ]; then
+  echo "FAIL [nginx -t missing ssl_ja4 on in log_format]: expected non-zero exit code" >&2
+  exit 1
+fi
+assert_match "nginx -t rejects \$ssl_ja4 without ssl_ja4 on" "${ERR_OUT}" 'ssl_ja4: "\$ssl_ja4" variable is used, but "ssl_ja4 on;" is not enabled'
+
+cat > "${WORK_DIR}/nginx-missing-enable-var.conf" <<EOF
+${LOAD_MODULE_LINE}
+worker_processes 1;
+pid ${WORK_DIR}/nginx-test.pid;
+error_log ${WORK_DIR}/logs/error-test.log notice;
+events { worker_connections 16; }
+http {
+    server {
+        listen 127.0.0.1:19446 ssl;
+        ssl_certificate ${WORK_DIR}/certs/public.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/public.key;
+        location / { return 200 "\$ssl_ja4_r\n"; }
+    }
+}
+EOF
+set +e
+ERR_OUT="$("${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-missing-enable-var.conf" -t 2>&1)"
+ERR_RC=$?
+set -e
+if [ "${ERR_RC}" -eq 0 ]; then
+  echo "FAIL [nginx -t missing ssl_ja4 on in return]: expected non-zero exit code" >&2
+  exit 1
+fi
+assert_match "nginx -t rejects \$ssl_ja4_r without ssl_ja4 on" "${ERR_OUT}" 'ssl_ja4: "\$ssl_ja4_r" variable is used, but "ssl_ja4 on;" is not enabled'
+
+cat > "${WORK_DIR}/nginx-unused.conf" <<EOF
+${LOAD_MODULE_LINE}
+worker_processes 1;
+pid ${WORK_DIR}/nginx-test.pid;
+error_log ${WORK_DIR}/logs/error-test.log notice;
+events { worker_connections 16; }
+http {
+    server {
+        listen 127.0.0.1:19446 ssl;
+        ssl_certificate ${WORK_DIR}/certs/public.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/public.key;
+        location / { return 200 "ok\n"; }
+    }
+}
+EOF
+"${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-unused.conf" -t >/dev/null 2>&1
+echo "PASS [nginx -t allows dormant module when neither ssl_ja4 on nor \$ssl_ja4* is used]"
+
 echo "All E2E tests passed!"

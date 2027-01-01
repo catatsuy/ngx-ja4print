@@ -99,6 +99,8 @@ For a dynamic build, add `"dynamic": true` to the entry in `modules.json` (and f
 
 Enables or disables JA4 fingerprint capture and variable output for the `http` or `server` scope.
 
+To prevent silent misconfiguration, `nginx -t` (and startup) fails with an `[emerg]` error if any `$ssl_ja4*` variable is referenced in the configuration while `ssl_ja4 on;` is not enabled in any `server` (or `http`) block. When at least one `server` enables `ssl_ja4 on;`, sharing a common `http`-level `log_format` with plain HTTP servers or `ssl_ja4 off;` servers works normally (those servers evaluate `$ssl_ja4*` to empty).
+
 When multiple `server` blocks share a listening address via SNI or ECH, enabling `ssl_ja4 on;` on any non-default `server` automatically hooks the listening address's `default_server` `SSL_CTX` so ClientHello capture works before SNI/ECH server selection, while each `server` block still respects its own `ssl_ja4 on | off;` setting when variables are evaluated.
 
 ## Variables
