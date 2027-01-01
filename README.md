@@ -15,7 +15,10 @@ A patchless third-party nginx HTTP module that computes **JA4 TLS client fingerp
 ## Requirements
 
 - **nginx**: 1.31.11+ (built with `--with-http_ssl_module`, plus `--with-http_v2_module` and `--with-http_v3_module` as needed)
-- **OpenSSL**: 4.1.1+ (ECH + QUIC) or 3.5+ (QUIC via `SSL_set_quic_tls_cbs` / `NGX_QUIC_OPENSSL_API`)
+- **TLS library**:
+  - **OpenSSL 4.1.1+** (HTTP/1.1, HTTP/2, HTTP/3 (QUIC), and ECH)
+  - **OpenSSL 3.5+** (HTTP/1.1, HTTP/2, and HTTP/3 (QUIC) via `SSL_set_quic_tls_cbs`)
+  - **LibreSSL 4.x** (HTTP/1.1, HTTP/2, and HTTP/3 (QUIC); ECH is not supported by LibreSSL)
 
 ## Building
 

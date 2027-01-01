@@ -33,23 +33,35 @@ jobs:
         run: make test
 
   nginx-build-e2e:
-    name: nginx-build (${{ matrix.module_mode }}, OpenSSL ${{ matrix.openssl_version }})
+    name: nginx-build (${{ matrix.module_mode }}, ${{ matrix.ssl_lib }} ${{ matrix.ssl_version }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
           - nginx_version: "1.31.11"
-            openssl_version: "4.1.1"
+            ssl_lib: "openssl"
+            ssl_version: "4.1.1"
             module_mode: "static"
           - nginx_version: "1.31.11"
-            openssl_version: "4.1.1"
+            ssl_lib: "openssl"
+            ssl_version: "4.1.1"
             module_mode: "dynamic"
           - nginx_version: "1.31.11"
-            openssl_version: "3.5.10"
+            ssl_lib: "openssl"
+            ssl_version: "3.5.10"
             module_mode: "static"
           - nginx_version: "1.31.11"
-            openssl_version: "3.5.10"
+            ssl_lib: "openssl"
+            ssl_version: "3.5.10"
+            module_mode: "dynamic"
+          - nginx_version: "1.31.11"
+            ssl_lib: "libressl"
+            ssl_version: "4.4.1"
+            module_mode: "static"
+          - nginx_version: "1.31.11"
+            ssl_lib: "libressl"
+            ssl_version: "4.4.1"
             module_mode: "dynamic"
     steps:
       - uses: actions/checkout@v7
@@ -110,11 +122,16 @@ jobs:
           ]
           EOF
 
+          if [ "${{ matrix.ssl_lib }}" = "libressl" ]; then
+            SSL_ARGS=(-libressl -libresslversion "${{ matrix.ssl_version }}")
+          else
+            SSL_ARGS=(-openssl -opensslversion "${{ matrix.ssl_version }}")
+          fi
+
           nginx-build \
             -d "${WORK_DIR}" \
             -v "${{ matrix.nginx_version }}" \
-            -openssl \
-            -opensslversion "${{ matrix.openssl_version }}" \
+            "${SSL_ARGS[@]}" \
             -c configure.sh \
             -m modules.json \
             -j "$(nproc)"
@@ -124,7 +141,7 @@ jobs:
 
       - name: Run E2E tests
         run: |
-          OPENSSL_PREFIX="${PWD}/work/nginx/${{ matrix.nginx_version }}/openssl-${{ matrix.openssl_version }}/.openssl"
+          OPENSSL_PREFIX="${PWD}/work/nginx/${{ matrix.nginx_version }}/${{ matrix.ssl_lib }}-${{ matrix.ssl_version }}/.openssl"
           export NGINX_BIN="${PWD}/nginx-inst/sbin/nginx"
           export OPENSSL_PREFIX
           if [ "${{ matrix.module_mode }}" = "dynamic" ]; then
