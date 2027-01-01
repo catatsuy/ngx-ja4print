@@ -1,0 +1,19 @@
+ngx_addon_name=ngx_http_ssl_ja4_module
+
+JA4_SRCS="$ngx_addon_dir/src/ja4_parser.c \
+          $ngx_addon_dir/src/ngx_http_ssl_ja4_module.c"
+JA4_DEPS="$ngx_addon_dir/src/ja4_parser.h"
+
+if test -n "$ngx_module_link"; then
+    ngx_module_type=HTTP
+    ngx_module_name=$ngx_addon_name
+    ngx_module_incs="$ngx_addon_dir/src"
+    ngx_module_deps="$JA4_DEPS"
+    ngx_module_srcs="$JA4_SRCS"
+    . auto/module
+else
+    HTTP_MODULES="$HTTP_MODULES $ngx_addon_name"
+    NGX_ADDON_SRCS="$NGX_ADDON_SRCS $JA4_SRCS"
+    NGX_ADDON_DEPS="$NGX_ADDON_DEPS $JA4_DEPS"
+    CORE_INCS="$CORE_INCS $ngx_addon_dir/src"
+fi

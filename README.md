@@ -1,1 +1,212 @@
-# ngx-ja4print
+# ngx-ja4print (`ngx_http_ssl_ja4_module`)
+
+A patchless third-party nginx HTTP module that computes **JA4 TLS client fingerprints** directly from raw ClientHello handshake messages and exposes them as nginx variables (for LTSV access logs, headers, routing, etc.).
+
+## Features
+
+- **Patchless design**: Requires **no patches** to nginx or OpenSSL (uses public OpenSSL APIs only).
+- **Accurate raw ClientHello parsing**: Captures raw ClientHello bytes via `SSL_CTX_set_msg_callback()` instead of `SSL_client_hello_get1_extensions_present()`, preserving GREASE-aware counts and extensions OpenSSL does not natively recognize (e.g., ALPS `0x44cd` / `0x4469`, ECH `0xfe0d`, custom extensions).
+- **Zero post-ClientHello overhead**: Immediately detaches the per-connection message callback (`SSL_set_msg_callback(ssl, NULL)`) after the first ClientHello is captured.
+- **Full protocol support**: Works across **HTTP/1.1**, **HTTP/2**, **HTTP/3 (QUIC)**, **ECH (Encrypted Client Hello)**, and multi-`server` **SNI** virtual hosts.
+- **Static & dynamic module builds**: Supports both `--add-module` and `--add-dynamic-module`.
+- **Clean-room implementation**: Implemented from scratch following only the BSD-3-Clause `FoxIO-LLC/ja4` `technical_details/JA4.md` specification.
+- **Layered architecture**: The TLS ClientHello parser (`src/ja4_parser.c` / `src/ja4_parser.h`) has zero nginx dependency and is tested independently under ASan + UBSan.
+
+## Requirements
+
+- **nginx**: 1.31.11+ (built with `--with-http_ssl_module`, plus `--with-http_v2_module` and `--with-http_v3_module` as needed)
+- **OpenSSL**: 4.1.1+ (ECH + QUIC) or 3.5+ (QUIC via `SSL_set_quic_tls_cbs` / `NGX_QUIC_OPENSSL_API`)
+
+## Building
+
+### Static module (`--add-module`)
+
+```sh
+./configure \
+  --with-http_ssl_module \
+  --with-http_v2_module \
+  --with-http_v3_module \
+  --add-module=/path/to/ngx-ja4print
+make -j"$(nproc)"
+sudo make install
+```
+
+### Dynamic module (`--add-dynamic-module`)
+
+```sh
+./configure \
+  --with-http_ssl_module \
+  --with-http_v2_module \
+  --with-http_v3_module \
+  --add-dynamic-module=/path/to/ngx-ja4print
+make -j"$(nproc)"
+sudo make install
+```
+
+Then load the module at the top level of `nginx.conf`:
+
+```nginx
+load_module modules/ngx_http_ssl_ja4_module.so;
+```
+
+### Building with `cubicdaiya/nginx-build`
+
+```sh
+cat > configure.sh <<'EOF'
+#!/bin/sh
+./configure \
+  --sbin-path=/usr/sbin/nginx \
+  --conf-path=/etc/nginx/nginx.conf \
+  --with-http_ssl_module \
+  --with-http_v2_module \
+  --with-http_v3_module \
+  --add-module=/path/to/ngx-ja4print
+EOF
+chmod +x configure.sh
+
+nginx-build \
+  -d work \
+  -v 1.31.11 \
+  -openssl \
+  -opensslversion 4.1.1 \
+  -c configure.sh
+```
+
+For a dynamic build, replace `--add-module=/path/to/ngx-ja4print` with `--add-dynamic-module=/path/to/ngx-ja4print`.
+
+## Directives
+
+### `ssl_ja4`
+
+- **Syntax**: `ssl_ja4 on | off;`
+- **Default**: `ssl_ja4 off;`
+- **Context**: `http`, `server`
+
+Enables or disables JA4 fingerprint capture and variable output for the `http` or `server` scope.
+
+When multiple `server` blocks share a listening address via SNI or ECH, enabling `ssl_ja4 on;` on any non-default `server` automatically hooks the listening address's `default_server` `SSL_CTX` so ClientHello capture works before SNI/ECH server selection, while each `server` block still respects its own `ssl_ja4 on | off;` setting when variables are evaluated.
+
+## Variables
+
+| Variable | Description | Example |
+|---|---|---|
+| `$ssl_ja4` | Standard JA4 fingerprint (sorted ciphers & extensions, truncated SHA-256) | `t13d1516h2_8daaf6152771_e5627efa2ab1` |
+| `$ssl_ja4_r` | Sorted raw format (for debugging / Wireshark comparison) | `t13d1516h2_002f,0035,..._0005,000a,..._0403,0804,...` |
+| `$ssl_ja4_o` | Original wire order, hashed (includes SNI `0000` and ALPN `0010` per spec) | `t13d1516h2_acb858a92679_18f69afefd3d` |
+| `$ssl_ja4_ro` | Original wire order, raw format | `t13d1516h2_1301,1302,..._001b,0000,..._0403,0804,...` |
+
+On plain HTTP connections, when `ssl_ja4 off;`, or if ClientHello could not be parsed, these variables evaluate to empty (`-` in nginx `log_format`).
+
+## Configuration Example (LTSV Access Log)
+
+```nginx
+http {
+    log_format ltsv
+        "time:$time_iso8601"
+        "\thost:$remote_addr"
+        "\tforwardedfor:$http_x_forwarded_for"
+        "\treq:$request"
+        "\tstatus:$status"
+        "\tsize:$body_bytes_sent"
+        "\tprotocol:$server_protocol"
+        "\tsni:$ssl_server_name"
+        "\tech_status:$ssl_ech_status"
+        "\tech_outer:$ssl_ech_outer_server_name"
+        "\tsess_reused:$ssl_session_reused"
+        "\tja4:$ssl_ja4";
+
+    access_log /var/log/nginx/access.log ltsv;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ech_file /etc/nginx/ech/ech.pem;
+    ssl_ja4 on;
+
+    server {
+        listen 443 ssl default_server;
+        listen 443 quic reuseport default_server;
+        http2 on;
+        http3 on;
+        server_name public.example.com;
+
+        ssl_certificate     /etc/nginx/certs/public.crt;
+        ssl_certificate_key /etc/nginx/certs/public.key;
+
+        add_header Alt-Svc 'h3=":443"; ma=86400';
+
+        location / {
+            return 200 "ok\n";
+        }
+    }
+
+    server {
+        listen 443 ssl;
+        listen 443 quic;
+        http2 on;
+        http3 on;
+        server_name secret.example.com;
+
+        ssl_certificate     /etc/nginx/certs/secret.crt;
+        ssl_certificate_key /etc/nginx/certs/secret.key;
+
+        location / {
+            return 200 "ok\n";
+        }
+    }
+}
+```
+
+## Behavior & Limitations
+
+### HTTP/3 (QUIC)
+
+- With OpenSSL 3.5+ / 4.1.1+, nginx uses `NGX_QUIC_OPENSSL_API` (`SSL_set_quic_tls_cbs()`). OpenSSL delivers the reassembled QUIC ClientHello to `msg_callback` with `write_p == 0`, `SSL3_RT_HANDSHAKE`, and `SSL3_MT_CLIENT_HELLO`, identical to TCP TLS.
+- Transport detection sets `ja4_a[0]` to `q` for QUIC connections (detected via `c->type == SOCK_DGRAM` in `msg_callback` and cross-checked with `r->connection->quic != NULL` during variable evaluation) and `t` for TCP TLS.
+- **OpenSSL < 3.5 limitation**: Older OpenSSL releases lack `SSL_set_quic_tls_cbs()` and force nginx into `NGX_QUIC_OPENSSL_COMPAT`, which installs its own `SSL_set_msg_callback()` and overrides `SSL_CTX_set_msg_callback()` on QUIC connections. HTTP/3 JA4 requires OpenSSL 3.5+ / 4.x.
+
+### ECH (Encrypted Client Hello)
+
+- In ECH shared-mode (`ssl_ech_file` configured on nginx), OpenSSL 4.1.1 invokes `msg_callback` once for the **wire Outer ClientHello** before decrypting the Inner ClientHello internally. OpenSSL's public API does not expose raw decrypted Inner ClientHello bytes.
+- Accordingly, `$ssl_ja4*` reflects the **Outer ClientHello** seen on the wire (including the `0xfe0d` ECH extension), which matches passive network observers such as Wireshark and WAFs.
+- If a client omits Outer SNI (`no_outer_sni`), `ja4_a[3]` is `i` per the Outer ClientHello wire bytes. Logging nginx's built-in `$ssl_ech_status` and `$ssl_ech_outer_server_name` alongside `$ssl_ja4` makes ECH state unambiguous in access logs.
+- On HelloRetryRequest (HRR), detaching `msg_callback` immediately after ClientHello #1 preserves the initial ClientHello fingerprint and avoids per-record callback overhead for the rest of the connection.
+- In ECH split-mode backend deployments (`$ssl_ech_status = BACKEND`), the wire ClientHello is the Inner ClientHello, so `$ssl_ja4*` fingerprints it directly.
+
+### TLS 1.3 PSK Session Resumption
+
+- Each new TLS 1.3 connection (even when resuming via PSK, `$ssl_session_reused = r`) sends a fresh ClientHello, so `msg_callback` captures it accurately.
+- Because a resumed TLS 1.3 ClientHello includes the `pre_shared_key` extension (`0x0029`), the extension count increases by 1 and `ja4_c` differs from the initial full handshake (e.g., `t13d0310h1_55b375c5d22e_6bcdba30a371` on full handshake vs. `t13d0311h1_55b375c5d22e_8540a30f7e13` on PSK resumption with `0029` added).
+- Multiplexed requests on the same HTTP/2 or HTTP/3 connection reuse the cached 36-byte JA4 string on the connection's `SSL` ex_data without recomputing SHA-256.
+
+### Callback Ownership Note
+
+- OpenSSL's public API does not provide `SSL_CTX_get_msg_callback()`, so `ssl_ja4 on;` assumes no other third-party module installs a competing `SSL_CTX_set_msg_callback()` on the same `SSL_CTX`. When `ssl_ja4 off;` across all servers on a listener, this module does not touch `SSL_CTX_set_msg_callback()`.
+
+## Testing & Formatting
+
+Unit tests (`src/ja4_parser.c` with AddressSanitizer & UndefinedBehaviorSanitizer):
+
+```sh
+make test
+```
+
+Code style check (Google Style Guide via `clang-format`):
+
+```sh
+make format-check
+```
+
+End-to-end tests (HTTP/1.1, HTTP/2, HTTP/3, ECH, SNI, PSK resumption, plain HTTP, reload, LTSV log):
+
+```sh
+NGINX_BIN=/path/to/nginx \
+OPENSSL_PREFIX=/path/to/openssl \
+  ./tests/e2e/run_e2e.sh
+```
+
+## Specification Reference
+
+- JA4 Technical Specification (`technical_details/JA4.md`, BSD-3-Clause): https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.

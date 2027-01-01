@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# End-to-end verification script for ngx_http_ssl_ja4_module.
+# Environment variables:
+#   NGINX_BIN          Path to nginx binary (required)
+#   OPENSSL_PREFIX     Path to OpenSSL install prefix containing include/, lib/ or lib64/, bin/openssl (required)
+#   DYNAMIC_MODULE_SO  Optional path to ngx_http_ssl_ja4_module.so
+
+: "${NGINX_BIN:?NGINX_BIN is required}"
+: "${OPENSSL_PREFIX:?OPENSSL_PREFIX is required}"
+DYNAMIC_MODULE_SO="${DYNAMIC_MODULE_SO:-}"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+WORK_DIR="$(mktemp -d)"
+
+cleanup() {
+  if [ -f "${WORK_DIR}/nginx.pid" ]; then
+    "${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx.conf" -s quit >/dev/null 2>&1 || true
+    sleep 0.5
+  fi
+  rm -rf "${WORK_DIR}"
+}
+trap cleanup EXIT
+
+OPENSSL_BIN="${OPENSSL_PREFIX}/bin/openssl"
+if [ -d "${OPENSSL_PREFIX}/lib64" ] && [ -f "${OPENSSL_PREFIX}/lib64/libssl.a" -o -f "${OPENSSL_PREFIX}/lib64/libssl.so" ]; then
+  OPENSSL_LIBDIR="${OPENSSL_PREFIX}/lib64"
+else
+  OPENSSL_LIBDIR="${OPENSSL_PREFIX}/lib"
+fi
+
+# Detect whether the OpenSSL installation supports ECH (OpenSSL 4.0+).
+HAS_ECH=0
+if [ -f "${OPENSSL_PREFIX}/include/openssl/ech.h" ] && \
+   OPENSSL_CONF=/etc/ssl/openssl.cnf LD_LIBRARY_PATH="${OPENSSL_LIBDIR}" "${OPENSSL_BIN}" ech -help >/dev/null 2>&1; then
+  HAS_ECH=1
+fi
+echo "E2E environment: nginx=$(${NGINX_BIN} -v 2>&1) openssl_dir=${OPENSSL_PREFIX} has_ech=${HAS_ECH} dynamic=${DYNAMIC_MODULE_SO:-no}"
+
+# Build E2E test clients against the target OpenSSL.
+CC_ARGS=(-O2 -Wall -Werror "-I${OPENSSL_PREFIX}/include" "-L${OPENSSL_LIBDIR}" "-Wl,-rpath,${OPENSSL_LIBDIR}")
+gcc "${CC_ARGS[@]}" "${SCRIPT_DIR}/quic_h3_client.c" -o "${WORK_DIR}/quic_h3_client" -lssl -lcrypto -lpthread -ldl
+gcc "${CC_ARGS[@]}" "${SCRIPT_DIR}/tls_ech_client.c" -o "${WORK_DIR}/tls_ech_client" -lssl -lcrypto -lpthread -ldl
+gcc "${CC_ARGS[@]}" "${SCRIPT_DIR}/tls_psk_client.c" -o "${WORK_DIR}/tls_psk_client" -lssl -lcrypto -lpthread -ldl
+
+mkdir -p "${WORK_DIR}/certs" "${WORK_DIR}/logs"
+OPENSSL_CONF=/etc/ssl/openssl.cnf LD_LIBRARY_PATH="${OPENSSL_LIBDIR}" "${OPENSSL_BIN}" req \
+  -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "${WORK_DIR}/certs/public.key" -out "${WORK_DIR}/certs/public.crt" -days 7 \
+  -subj "/CN=public.example.com" -addext "subjectAltName=DNS:public.example.com" >/dev/null 2>&1
+OPENSSL_CONF=/etc/ssl/openssl.cnf LD_LIBRARY_PATH="${OPENSSL_LIBDIR}" "${OPENSSL_BIN}" req \
+  -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "${WORK_DIR}/certs/secret.key" -out "${WORK_DIR}/certs/secret.crt" -days 7 \
+  -subj "/CN=secret.example.com" -addext "subjectAltName=DNS:secret.example.com" >/dev/null 2>&1
+
+ECH_DIRECTIVE=""
+ECH_LOG_FIELDS=""
+ECH_RESP_FIELDS=""
+ECH_B64=""
+if [ "${HAS_ECH}" -eq 1 ]; then
+  OPENSSL_CONF=/etc/ssl/openssl.cnf LD_LIBRARY_PATH="${OPENSSL_LIBDIR}" "${OPENSSL_BIN}" ech \
+    -public_name public.example.com -out "${WORK_DIR}/certs/ech.pem"
+  ECH_B64="$(awk '/BEGIN ECHCONFIG/{f=1;next}/END ECHCONFIG/{f=0}f' "${WORK_DIR}/certs/ech.pem" | tr -d '\n')"
+  ECH_DIRECTIVE="ssl_ech_file ${WORK_DIR}/certs/ech.pem;"
+  ECH_LOG_FIELDS='"\tech_status:$ssl_ech_status"\n        "\tech_outer:$ssl_ech_outer_server_name"'
+  ECH_RESP_FIELDS='ech=$ssl_ech_status outer=$ssl_ech_outer_server_name '
+fi
+
+LOAD_MODULE_LINE=""
+if [ -n "${DYNAMIC_MODULE_SO}" ]; then
+  LOAD_MODULE_LINE="load_module ${DYNAMIC_MODULE_SO};"
+fi
+
+cat > "${WORK_DIR}/nginx.conf" <<EOF
+${LOAD_MODULE_LINE}
+worker_processes 1;
+pid ${WORK_DIR}/nginx.pid;
+error_log ${WORK_DIR}/logs/error.log notice;
+
+events {
+    worker_connections 128;
+}
+
+http {
+    client_body_temp_path ${WORK_DIR}/client_body_temp;
+    proxy_temp_path ${WORK_DIR}/proxy_temp;
+    fastcgi_temp_path ${WORK_DIR}/fastcgi_temp;
+    uwsgi_temp_path ${WORK_DIR}/uwsgi_temp;
+    scgi_temp_path ${WORK_DIR}/scgi_temp;
+
+    log_format ltsv
+        "time:\$time_iso8601"
+        "\thost:\$remote_addr"
+        "\tprotocol:\$server_protocol"
+        "\turi:\$request_uri"
+        "\tsni:\$ssl_server_name"
+        "\tsess_reused:\$ssl_session_reused"
+        "\tja4:\$ssl_ja4"
+        "\tja4_r:\$ssl_ja4_r"
+        "\tja4_o:\$ssl_ja4_o"
+        "\tja4_ro:\$ssl_ja4_ro";
+
+    access_log ${WORK_DIR}/logs/access.log ltsv;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:1m;
+    ssl_session_timeout 5m;
+    ssl_session_tickets on;
+    ${ECH_DIRECTIVE}
+
+    server {
+        listen 127.0.0.1:19080;
+        server_name plain.example.com;
+        ssl_ja4 on;
+        location / {
+            return 200 "plain ja4=[\$ssl_ja4] ja4_r=[\$ssl_ja4_r] ja4_o=[\$ssl_ja4_o] ja4_ro=[\$ssl_ja4_ro]\n";
+        }
+    }
+
+    server {
+        listen 127.0.0.1:19443 ssl default_server;
+        listen 127.0.0.1:19443 quic reuseport default_server;
+        http2 on;
+        http3 on;
+        server_name public.example.com;
+        ssl_ja4 on;
+        ssl_certificate ${WORK_DIR}/certs/public.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/public.key;
+        location / {
+            return 200 "srv=public proto=\$server_protocol reused=\$ssl_session_reused ${ECH_RESP_FIELDS}ja4=\$ssl_ja4 ja4_o=\$ssl_ja4_o\n";
+        }
+    }
+
+    server {
+        listen 127.0.0.1:19443 ssl;
+        listen 127.0.0.1:19443 quic;
+        http2 on;
+        http3 on;
+        server_name secret.example.com;
+        ssl_ja4 on;
+        ssl_certificate ${WORK_DIR}/certs/secret.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/secret.key;
+        location / {
+            return 200 "srv=secret proto=\$server_protocol reused=\$ssl_session_reused ${ECH_RESP_FIELDS}ja4=\$ssl_ja4 ja4_o=\$ssl_ja4_o\n";
+        }
+    }
+
+    server {
+        listen 127.0.0.1:19445 ssl default_server;
+        server_name off.example.com;
+        ssl_ja4 off;
+        ssl_certificate ${WORK_DIR}/certs/public.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/public.key;
+        location / {
+            return 200 "srv=off ja4=[\$ssl_ja4]\n";
+        }
+    }
+
+    server {
+        listen 127.0.0.1:19445 ssl;
+        server_name on.example.com;
+        ssl_ja4 on;
+        ssl_certificate ${WORK_DIR}/certs/secret.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/secret.key;
+        location / {
+            return 200 "srv=on ja4=[\$ssl_ja4]\n";
+        }
+    }
+}
+EOF
+
+"${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx.conf" -t
+"${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx.conf"
+sleep 0.5
+
+assert_match() {
+  local label="$1"
+  local actual="$2"
+  local regex="$3"
+  if ! printf '%s' "${actual}" | grep -Eq "${regex}"; then
+    echo "FAIL [${label}]: output did not match /${regex}/" >&2
+    echo "  actual: ${actual}" >&2
+    cat "${WORK_DIR}/logs/error.log" >&2 || true
+    exit 1
+  fi
+  echo "PASS [${label}]: ${actual}"
+}
+
+# 1. Plain HTTP
+OUT="$(curl -fsS http://127.0.0.1:19080/plain)"
+assert_match "plain HTTP" "${OUT}" '^plain ja4=\[\] ja4_r=\[\] ja4_o=\[\] ja4_ro=\[\]$'
+
+# 2. HTTP/1.1 TLS
+OUT="$(curl -fsSk --http1.1 --resolve public.example.com:19443:127.0.0.1 https://public.example.com:19443/h1)"
+assert_match "HTTP/1.1 TLS" "${OUT}" 'proto=HTTP/1\.1 .*ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
+
+# 3. HTTP/2 TLS
+OUT="$(curl -fsSk --http2 --resolve public.example.com:19443:127.0.0.1 https://public.example.com:19443/h2)"
+assert_match "HTTP/2 TLS" "${OUT}" 'proto=HTTP/2\.0 .*ja4=t13d[0-9]{4}h2_[0-9a-f]{12}_[0-9a-f]{12}'
+
+# 4. HTTP/3 QUIC
+OUT="$("${WORK_DIR}/quic_h3_client" 127.0.0.1 19443 public.example.com)"
+assert_match "HTTP/3 QUIC" "${OUT}" 'proto=HTTP/3\.0 .*ja4=q13d[0-9]{4}h3_[0-9a-f]{12}_[0-9a-f]{12}'
+
+# 5. Selective SNI (default_server off, non-default on)
+OUT="$(curl -fsSk --http1.1 --resolve off.example.com:19445:127.0.0.1 https://off.example.com:19445/off)"
+assert_match "SNI default_server off" "${OUT}" '^srv=off ja4=\[\]$'
+
+OUT="$(curl -fsSk --http1.1 --resolve on.example.com:19445:127.0.0.1 https://on.example.com:19445/on)"
+assert_match "SNI non-default on" "${OUT}" '^srv=on ja4=\[t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}\]$'
+
+# 6. TLS 1.3 PSK Session Resumption
+PSK_OUT="$("${WORK_DIR}/tls_psk_client" 127.0.0.1 19443 public.example.com | grep '^srv=')"
+FULL_LINE="$(printf '%s\n' "${PSK_OUT}" | sed -n '1p')"
+RESUMED_LINE="$(printf '%s\n' "${PSK_OUT}" | sed -n '2p')"
+assert_match "PSK full handshake" "${FULL_LINE}" 'reused=\. .*ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
+assert_match "PSK resumed handshake" "${RESUMED_LINE}" 'reused=r .*ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
+
+# 7. ECH (TCP and HTTP/3) when OpenSSL 4.0+ is used
+if [ "${HAS_ECH}" -eq 1 ]; then
+  OUT="$("${WORK_DIR}/tls_ech_client" 127.0.0.1 19443 secret.example.com "${ECH_B64}" public.example.com 0 | grep '^srv=')"
+  assert_match "TCP + ECH" "${OUT}" 'srv=secret .*ech=SUCCESS outer=public\.example\.com ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
+
+  OUT="$("${WORK_DIR}/quic_h3_client" 127.0.0.1 19443 secret.example.com "${ECH_B64}" public.example.com 0)"
+  assert_match "HTTP/3 + ECH" "${OUT}" 'srv=secret proto=HTTP/3\.0 .*ech=SUCCESS outer=public\.example\.com ja4=q13d[0-9]{4}h3_[0-9a-f]{12}_[0-9a-f]{12}'
+fi
+
+# 8. Reload safety check
+"${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx.conf" -s reload
+sleep 0.5
+OUT="$(curl -fsSk --http2 --resolve public.example.com:19443:127.0.0.1 https://public.example.com:19443/after-reload)"
+assert_match "Post-reload HTTP/2" "${OUT}" 'proto=HTTP/2\.0 .*ja4=t13d[0-9]{4}h2_[0-9a-f]{12}_[0-9a-f]{12}'
+
+# 9. Verify LTSV log contains ja4 / ja4_r / ja4_o / ja4_ro fields
+assert_match "LTSV log HTTP/3 entry" "$(grep 'protocol:HTTP/3.0' "${WORK_DIR}/logs/access.log" | head -n 1)" \
+  'ja4:q13d[0-9]{4}h3_[0-9a-f]{12}_[0-9a-f]{12}[[:space:]]+ja4_r:q13d.*0039'
+
+echo "All E2E tests passed!"

@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  unit-test:
+    name: Unit Tests (ASan/UBSan) & Format Check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            clang-format \
+            libssl-dev
+
+      - name: Check Google Style Guide formatting
+        run: make format-check
+
+      - name: Run unit tests with ASan and UBSan
+        run: make test
+
+  nginx-build-e2e:
+    name: nginx-build (${{ matrix.module_mode }}, OpenSSL ${{ matrix.openssl_version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nginx_version: "1.31.11"
+            openssl_version: "4.1.1"
+            module_mode: "static"
+          - nginx_version: "1.31.11"
+            openssl_version: "4.1.1"
+            module_mode: "dynamic"
+          - nginx_version: "1.31.11"
+            openssl_version: "3.5.10"
+            module_mode: "static"
+          - nginx_version: "1.31.11"
+            openssl_version: "3.5.10"
+            module_mode: "dynamic"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            libpcre2-dev \
+            perl \
+            zlib1g-dev
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+
+      - name: Install cubicdaiya/nginx-build
+        run: |
+          go install github.com/cubicdaiya/nginx-build@latest
+          nginx-build -version
+
+      - name: Build nginx with nginx-build
+        run: |
+          MOD_DIR="${PWD}"
+          WORK_DIR="${PWD}/work"
+          PREFIX_DIR="${PWD}/nginx-inst"
+
+          if [ "${{ matrix.module_mode }}" = "dynamic" ]; then
+            MOD_OPT="--add-dynamic-module=${MOD_DIR}"
+          else
+            MOD_OPT="--add-module=${MOD_DIR}"
+          fi
+
+          cat > configure.sh <<EOF
+          #!/bin/sh
+          ./configure \\
+            --prefix=${PREFIX_DIR} \\
+            --with-http_ssl_module \\
+            --with-http_v2_module \\
+            --with-http_v3_module \\
+            ${MOD_OPT}
+          EOF
+          chmod +x configure.sh
+
+          nginx-build \
+            -d "${WORK_DIR}" \
+            -v "${{ matrix.nginx_version }}" \
+            -openssl \
+            -opensslversion "${{ matrix.openssl_version }}" \
+            -c configure.sh \
+            -j "$(nproc)"
+
+          make -C "${WORK_DIR}/nginx/${{ matrix.nginx_version }}/nginx-${{ matrix.nginx_version }}" install
+          "${PREFIX_DIR}/sbin/nginx" -V
+
+      - name: Run E2E tests
+        run: |
+          OPENSSL_PREFIX="${PWD}/work/nginx/${{ matrix.nginx_version }}/openssl-${{ matrix.openssl_version }}/.openssl"
+          export NGINX_BIN="${PWD}/nginx-inst/sbin/nginx"
+          export OPENSSL_PREFIX
+          if [ "${{ matrix.module_mode }}" = "dynamic" ]; then
+            export DYNAMIC_MODULE_SO="${PWD}/nginx-inst/modules/ngx_http_ssl_ja4_module.so"
+          fi
+          ./tests/e2e/run_e2e.sh
