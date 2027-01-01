@@ -10,6 +10,7 @@ permissions:
   contents: read
 
 env:
+  NGINX_BUILD_VERSION: "0.16.37"
   NGINX_VERSION: "1.31.11"
   OPENSSL_VERSION: "4.1.1"
   LIBRESSL_VERSION: "4.4.1"
@@ -60,15 +61,11 @@ jobs:
             perl \
             zlib1g-dev
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version: "1.27.5"
-          cache: false
-
       - name: Install cubicdaiya/nginx-build
+        shell: bash
         run: |
-          go install github.com/cubicdaiya/nginx-build@latest
+          curl -fsSL "https://github.com/cubicdaiya/nginx-build/releases/download/v${NGINX_BUILD_VERSION}/nginx-build-linux-amd64-${NGINX_BUILD_VERSION}.tar.gz" | tar xz -C "${RUNNER_TEMP}" nginx-build
+          sudo install -m 0755 "${RUNNER_TEMP}/nginx-build" /usr/local/bin/nginx-build
           nginx-build -version
 
       - name: Build nginx with nginx-build
