@@ -89,19 +89,19 @@ http {
     uwsgi_temp_path ${WORK_DIR}/uwsgi_temp;
     scgi_temp_path ${WORK_DIR}/scgi_temp;
 
-    log_format ltsv
-        "time:\$time_iso8601"
-        "\thost:\$remote_addr"
-        "\tprotocol:\$server_protocol"
-        "\turi:\$request_uri"
-        "\tsni:\$ssl_server_name"
-        "\tsess_reused:\$ssl_session_reused"
-        "\tja4:\$ssl_ja4"
-        "\tja4_r:\$ssl_ja4_r"
-        "\tja4_o:\$ssl_ja4_o"
-        "\tja4_ro:\$ssl_ja4_ro";
+    log_format json escape=json
+        '{"time":"\$time_iso8601",'
+        '"host":"\$remote_addr",'
+        '"protocol":"\$server_protocol",'
+        '"uri":"\$request_uri",'
+        '"sni":"\$ssl_server_name",'
+        '"sess_reused":"\$ssl_session_reused",'
+        '"ja4":"\$ssl_ja4",'
+        '"ja4_r":"\$ssl_ja4_r",'
+        '"ja4_o":"\$ssl_ja4_o",'
+        '"ja4_ro":"\$ssl_ja4_ro"}';
 
-    access_log ${WORK_DIR}/logs/access.log ltsv;
+    access_log ${WORK_DIR}/logs/access.log json;
 
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:SSL:1m;
@@ -232,8 +232,21 @@ sleep 0.5
 OUT="$(curl -fsSk --http2 --resolve public.example.com:19443:127.0.0.1 https://public.example.com:19443/after-reload)"
 assert_match "Post-reload HTTP/2" "${OUT}" 'proto=HTTP/2\.0 .*ja4=t13d[0-9]{4}h2_[0-9a-f]{12}_[0-9a-f]{12}'
 
-# 9. Verify LTSV log contains ja4 / ja4_r / ja4_o / ja4_ro fields
-assert_match "LTSV log HTTP/3 entry" "$(grep 'protocol:HTTP/3.0' "${WORK_DIR}/logs/access.log" | head -n 1)" \
-  'ja4:q13d[0-9]{4}h3_[0-9a-f]{12}_[0-9a-f]{12}[[:space:]]+ja4_r:q13d.*0039'
+# 9. Verify JSON access log entries are valid JSON with expected JA4 fields
+python3 - "${WORK_DIR}/logs/access.log" <<'PY'
+import json, re, sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    entries = [json.loads(line) for line in f if line.strip()]
+
+plain = [e for e in entries if e["uri"] == "/plain"]
+assert plain and plain[0]["ja4"] == "" and plain[0]["ja4_r"] == "", f"unexpected plain entry: {plain}"
+
+h3 = [e for e in entries if e["protocol"] == "HTTP/3.0"]
+assert h3, "missing HTTP/3.0 JSON access log entry"
+assert re.match(r"^q13d[0-9]{4}h3_[0-9a-f]{12}_[0-9a-f]{12}$", h3[0]["ja4"]), f"bad HTTP/3 ja4: {h3[0]}"
+assert "0039" in h3[0]["ja4_r"], f"missing 0039 in HTTP/3 ja4_r: {h3[0]}"
+print(f"PASS [JSON access log]: validated {len(entries)} JSON log lines (HTTP/3 ja4={h3[0]['ja4']})")
+PY
 
 echo "All E2E tests passed!"

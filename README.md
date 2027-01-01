@@ -1,6 +1,6 @@
 # ngx-ja4print (`ngx_http_ssl_ja4_module`)
 
-A patchless third-party nginx HTTP module that computes **JA4 TLS client fingerprints** directly from raw ClientHello handshake messages and exposes them as nginx variables (for LTSV access logs, headers, routing, etc.).
+A patchless third-party nginx HTTP module that computes **JA4 TLS client fingerprints** directly from raw ClientHello handshake messages and exposes them as nginx variables (for access logs, headers, routing, etc.).
 
 ## Features
 
@@ -107,27 +107,27 @@ When multiple `server` blocks share a listening address via SNI or ECH, enabling
 | `$ssl_ja4_o` | Original wire order, hashed (includes SNI `0000` and ALPN `0010` per spec) | `t13d1516h2_acb858a92679_18f69afefd3d` |
 | `$ssl_ja4_ro` | Original wire order, raw format | `t13d1516h2_1301,1302,..._001b,0000,..._0403,0804,...` |
 
-On plain HTTP connections, when `ssl_ja4 off;`, or if ClientHello could not be parsed, these variables evaluate to empty (`-` in nginx `log_format`).
+On plain HTTP connections, when `ssl_ja4 off;`, or if ClientHello could not be parsed, these variables evaluate to empty (`""` with `log_format ... escape=json`, or `-` in default nginx `log_format`).
 
-## Configuration Example (LTSV Access Log)
+## Configuration Example (JSON Access Log)
 
 ```nginx
 http {
-    log_format ltsv
-        "time:$time_iso8601"
-        "\thost:$remote_addr"
-        "\tforwardedfor:$http_x_forwarded_for"
-        "\treq:$request"
-        "\tstatus:$status"
-        "\tsize:$body_bytes_sent"
-        "\tprotocol:$server_protocol"
-        "\tsni:$ssl_server_name"
-        "\tech_status:$ssl_ech_status"
-        "\tech_outer:$ssl_ech_outer_server_name"
-        "\tsess_reused:$ssl_session_reused"
-        "\tja4:$ssl_ja4";
+    log_format json escape=json
+        '{"time":"$time_iso8601",'
+        '"remote_addr":"$remote_addr",'
+        '"forwarded_for":"$http_x_forwarded_for",'
+        '"request":"$request",'
+        '"status":$status,'
+        '"body_bytes_sent":$body_bytes_sent,'
+        '"protocol":"$server_protocol",'
+        '"sni":"$ssl_server_name",'
+        '"ech_status":"$ssl_ech_status",'
+        '"ech_outer":"$ssl_ech_outer_server_name",'
+        '"session_reused":"$ssl_session_reused",'
+        '"ja4":"$ssl_ja4"}';
 
-    access_log /var/log/nginx/access.log ltsv;
+    access_log /var/log/nginx/access.log json;
 
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ech_file /etc/nginx/ech/ech.pem;
@@ -207,7 +207,7 @@ Code style check (Google Style Guide via `clang-format`):
 make format-check
 ```
 
-End-to-end tests (HTTP/1.1, HTTP/2, HTTP/3, ECH, SNI, PSK resumption, plain HTTP, reload, LTSV log):
+End-to-end tests (HTTP/1.1, HTTP/2, HTTP/3, ECH, SNI, PSK resumption, plain HTTP, reload, JSON log):
 
 ```sh
 NGINX_BIN=/path/to/nginx \
