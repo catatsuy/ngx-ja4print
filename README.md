@@ -1,0 +1,1 @@
+# ngx-ja4print
