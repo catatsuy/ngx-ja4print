@@ -14,7 +14,9 @@ jobs:
     name: Unit Tests (ASan/UBSan) & Format Check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -50,7 +52,9 @@ jobs:
             openssl_version: "3.5.10"
             module_mode: "dynamic"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -63,9 +67,10 @@ jobs:
             zlib1g-dev
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          cache: false
 
       - name: Install cubicdaiya/nginx-build
         run: |
@@ -79,9 +84,9 @@ jobs:
           PREFIX_DIR="${PWD}/nginx-inst"
 
           if [ "${{ matrix.module_mode }}" = "dynamic" ]; then
-            MOD_OPT="--add-dynamic-module=${MOD_DIR}"
+            DYNAMIC_JSON="true"
           else
-            MOD_OPT="--add-module=${MOD_DIR}"
+            DYNAMIC_JSON="false"
           fi
 
           cat > configure.sh <<EOF
@@ -90,10 +95,20 @@ jobs:
             --prefix=${PREFIX_DIR} \\
             --with-http_ssl_module \\
             --with-http_v2_module \\
-            --with-http_v3_module \\
-            ${MOD_OPT}
+            --with-http_v3_module
           EOF
           chmod +x configure.sh
+
+          cat > modules.json <<EOF
+          [
+            {
+              "name": "ngx-ja4print",
+              "form": "local",
+              "url": "${MOD_DIR}",
+              "dynamic": ${DYNAMIC_JSON}
+            }
+          ]
+          EOF
 
           nginx-build \
             -d "${WORK_DIR}" \
@@ -101,6 +116,7 @@ jobs:
             -openssl \
             -opensslversion "${{ matrix.openssl_version }}" \
             -c configure.sh \
+            -m modules.json \
             -j "$(nproc)"
 
           make -C "${WORK_DIR}/nginx/${{ matrix.nginx_version }}/nginx-${{ matrix.nginx_version }}" install

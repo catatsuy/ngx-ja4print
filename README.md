@@ -51,6 +51,8 @@ load_module modules/ngx_http_ssl_ja4_module.so;
 
 ### Building with `cubicdaiya/nginx-build`
 
+Prepare `configure.sh` and `modules.json`:
+
 ```sh
 cat > configure.sh <<'EOF'
 #!/bin/sh
@@ -59,20 +61,30 @@ cat > configure.sh <<'EOF'
   --conf-path=/etc/nginx/nginx.conf \
   --with-http_ssl_module \
   --with-http_v2_module \
-  --with-http_v3_module \
-  --add-module=/path/to/ngx-ja4print
+  --with-http_v3_module
 EOF
 chmod +x configure.sh
+
+cat > modules.json <<'EOF'
+[
+  {
+    "name": "ngx-ja4print",
+    "form": "git",
+    "url": "https://github.com/catatsuy/ngx-ja4print"
+  }
+]
+EOF
 
 nginx-build \
   -d work \
   -v 1.31.11 \
   -openssl \
   -opensslversion 4.1.1 \
-  -c configure.sh
+  -c configure.sh \
+  -m modules.json
 ```
 
-For a dynamic build, replace `--add-module=/path/to/ngx-ja4print` with `--add-dynamic-module=/path/to/ngx-ja4print`.
+For a dynamic build, add `"dynamic": true` to the entry in `modules.json` (and for a local checkout, use `"form": "local"` with `"url": "/path/to/ngx-ja4print"`).
 
 ## Directives
 
