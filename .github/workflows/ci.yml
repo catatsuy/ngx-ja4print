@@ -13,6 +13,7 @@ env:
   NGINX_BUILD_VERSION: "0.16.37"
   NGINX_VERSION: "1.31.11"
   OPENSSL_VERSION: "4.1.1"
+  OPENSSL_LTS_VERSION: "3.5.10"
   LIBRESSL_VERSION: "4.4.1"
 
 jobs:
@@ -29,7 +30,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \
+            clang \
             clang-format \
+            libclang-rt-dev \
             libssl-dev
 
       - name: Check Google Style Guide formatting
@@ -38,13 +41,16 @@ jobs:
       - name: Run unit tests with ASan and UBSan
         run: make test
 
+      - name: Fuzz the ClientHello parser with libFuzzer
+        run: make fuzz
+
   nginx-build-e2e:
     name: nginx-build (${{ matrix.module_mode }}, ${{ matrix.ssl_lib }})
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        ssl_lib: ["openssl", "libressl"]
+        ssl_lib: ["openssl", "openssl-lts", "libressl"]
         module_mode: ["static", "dynamic"]
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +66,10 @@ jobs:
             libpcre2-dev \
             perl \
             zlib1g-dev
+
+      - name: Install OpenSSL development headers for the LibreSSL HTTP/3 test client
+        if: matrix.ssl_lib == 'libressl'
+        run: sudo apt-get install -y --no-install-recommends libssl-dev
 
       - name: Install cubicdaiya/nginx-build
         shell: bash
@@ -101,13 +111,21 @@ jobs:
           ]
           EOF
 
-          if [ "${{ matrix.ssl_lib }}" = "libressl" ]; then
-            SSL_VERSION="${LIBRESSL_VERSION}"
-            SSL_ARGS=(-libressl -libresslversion "${SSL_VERSION}")
-          else
-            SSL_VERSION="${OPENSSL_VERSION}"
-            SSL_ARGS=(-openssl -opensslversion "${SSL_VERSION}")
-          fi
+          case "${{ matrix.ssl_lib }}" in
+            libressl)
+              SSL_LIB=libressl
+              SSL_VERSION="${LIBRESSL_VERSION}"
+              ;;
+            openssl-lts)
+              SSL_LIB=openssl
+              SSL_VERSION="${OPENSSL_LTS_VERSION}"
+              ;;
+            openssl)
+              SSL_LIB=openssl
+              SSL_VERSION="${OPENSSL_VERSION}"
+              ;;
+          esac
+          SSL_ARGS=("-${SSL_LIB}" "-${SSL_LIB}version" "${SSL_VERSION}")
 
           nginx-build \
             -d "${WORK_DIR}" \
@@ -119,17 +137,20 @@ jobs:
 
           make -C "${WORK_DIR}/nginx/${NGINX_VERSION}/nginx-${NGINX_VERSION}" install
           "${PREFIX_DIR}/sbin/nginx" -V
+          echo "OPENSSL_PREFIX=${WORK_DIR}/nginx/${NGINX_VERSION}/${SSL_LIB}-${SSL_VERSION}/.openssl" >> "${GITHUB_ENV}"
 
       - name: Run E2E tests
+        env:
+          REQUIRE_HTTP3: "1"
         run: |
+          # LibreSSL has no OpenSSL QUIC client API, so use the runner's
+          # OpenSSL to test HTTP/3 against the LibreSSL nginx server.
           if [ "${{ matrix.ssl_lib }}" = "libressl" ]; then
-            SSL_VERSION="${LIBRESSL_VERSION}"
-          else
-            SSL_VERSION="${OPENSSL_VERSION}"
+            gcc -O2 -Wall -Werror tests/e2e/quic_h3_client.c \
+              -o "${RUNNER_TEMP}/quic_h3_client" -lssl -lcrypto -lpthread -ldl
+            export QUIC_CLIENT_BIN="${RUNNER_TEMP}/quic_h3_client"
           fi
-          OPENSSL_PREFIX="${PWD}/work/nginx/${NGINX_VERSION}/${{ matrix.ssl_lib }}-${SSL_VERSION}/.openssl"
           export NGINX_BIN="${PWD}/nginx-inst/sbin/nginx"
-          export OPENSSL_PREFIX
           if [ "${{ matrix.module_mode }}" = "dynamic" ]; then
             export DYNAMIC_MODULE_SO="${PWD}/nginx-inst/modules/ngx_http_ssl_ja4print_module.so"
           fi

@@ -56,3 +56,7 @@ dkms.conf
 
 # Unit test binary
 tests/test_ja4_parser
+
+# Fuzz target and generated corpus
+tests/fuzz_ja4_parser
+tests/fuzz-corpus/

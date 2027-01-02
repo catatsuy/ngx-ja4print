@@ -38,13 +38,12 @@ static ngx_int_t ngx_http_ssl_ja4print_variable(ngx_http_request_t* r,
                                                 uintptr_t data);
 
 #if (NGX_HTTP_SSL)
-// Allocated once per process so reloads do not leak OpenSSL ex_data indices.
+// Reuse the index across reloads while this module remains loaded.
+// Do not register an OpenSSL ex_data callback: it would outlive dlclose().
 static int ngx_http_ssl_ja4print_ex_index = -1;
 
-static void ngx_http_ssl_ja4print_ex_free(void* parent, void* ptr,
-                                          CRYPTO_EX_DATA* ad, int idx,
-                                          long argl, void* argp) {
-  ja4_parsed_free((ja4_parsed_t*)ptr);
+static void ngx_http_ssl_ja4print_cleanup(void* data) {
+  ja4_parsed_free(data);
 }
 
 static void ngx_http_ssl_ja4print_msg_callback(int write_p, int version,
@@ -72,25 +71,35 @@ static void ngx_http_ssl_ja4print_msg_callback(int write_p, int version,
   }
 
   ngx_connection_t* c = ngx_ssl_get_connection(ssl);
+  if (c == NULL || c->pool == NULL) {
+    return;
+  }
+
   ja4_proto_t proto = JA4_PROTO_TCP;
-  if (c != NULL && c->type == SOCK_DGRAM) {
+  if (c->type == SOCK_DGRAM) {
     proto = JA4_PROTO_QUIC;
   }
 
   ja4_status_t st = JA4_OK;
   ja4_parsed_t* parsed = ja4_parse_client_hello(p, len, proto, &st);
   if (parsed == NULL) {
-    if (c != NULL) {
-      ngx_log_debug1(NGX_LOG_DEBUG_HTTP, c->log, 0,
-                     "ssl_ja4print: failed to parse ClientHello (status=%d)",
-                     (int)st);
-    }
+    ngx_log_debug1(NGX_LOG_DEBUG_HTTP, c->log, 0,
+                   "ssl_ja4print: failed to parse ClientHello (status=%d)",
+                   (int)st);
     return;
   }
 
-  if (SSL_set_ex_data(ssl, ngx_http_ssl_ja4print_ex_index, parsed) == 0) {
+  // The connection pool owns the parsed data. OpenSSL's ex_data stores only
+  // the pointer; a process-global free callback would become dangling if
+  // nginx unloads the dynamic module during a configuration reload.
+  ngx_pool_cleanup_t* cln = ngx_pool_cleanup_add(c->pool, 0);
+  if (cln == NULL ||
+      SSL_set_ex_data(ssl, ngx_http_ssl_ja4print_ex_index, parsed) == 0) {
     ja4_parsed_free(parsed);
+    return;
   }
+  cln->handler = ngx_http_ssl_ja4print_cleanup;
+  cln->data = parsed;
 }
 
 static void ngx_http_ssl_ja4print_attach_ctx(ngx_http_ssl_srv_conf_t* sscf) {
@@ -218,8 +227,8 @@ static ngx_int_t ngx_http_ssl_ja4print_postconfiguration(ngx_conf_t* cf) {
 
 #if (NGX_HTTP_SSL)
   if (ngx_http_ssl_ja4print_ex_index == -1) {
-    ngx_http_ssl_ja4print_ex_index = SSL_get_ex_new_index(
-        0, NULL, NULL, NULL, ngx_http_ssl_ja4print_ex_free);
+    ngx_http_ssl_ja4print_ex_index =
+        SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
     if (ngx_http_ssl_ja4print_ex_index == -1) {
       ngx_log_error(NGX_LOG_EMERG, cf->log, 0,
                     "ssl_ja4print: SSL_get_ex_new_index() failed");
