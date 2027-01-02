@@ -8,11 +8,13 @@ set -euo pipefail
 #   DYNAMIC_MODULE_SO  Optional path to ngx_http_ssl_ja4print_module.so
 #   QUIC_CLIENT_BIN    Optional prebuilt quic_h3_client binary (used when
 #                      OPENSSL_PREFIX lacks OpenSSL's QUIC client API, e.g. LibreSSL)
+#   REQUIRE_HTTP3     Set to 1 to fail rather than skip if no QUIC client is available
 
 : "${NGINX_BIN:?NGINX_BIN is required}"
 : "${OPENSSL_PREFIX:?OPENSSL_PREFIX is required}"
 DYNAMIC_MODULE_SO="${DYNAMIC_MODULE_SO:-}"
 QUIC_CLIENT_BIN="${QUIC_CLIENT_BIN:-}"
+REQUIRE_HTTP3="${REQUIRE_HTTP3:-0}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORK_DIR="$(mktemp -d)"
@@ -64,6 +66,10 @@ gcc "${CC_ARGS[@]}" "${SCRIPT_DIR}/tls_psk_client.c" -o "${WORK_DIR}/tls_psk_cli
 if [ "${HAS_OSSL_QUIC_CLIENT}" -eq 1 ]; then
   gcc "${CC_ARGS[@]}" "${SCRIPT_DIR}/quic_h3_client.c" -o "${WORK_DIR}/quic_h3_client" -lssl -lcrypto -lpthread -ldl
   QUIC_CLIENT_BIN="${WORK_DIR}/quic_h3_client"
+fi
+if [ "${REQUIRE_HTTP3}" -eq 1 ] && [ -z "${QUIC_CLIENT_BIN}" ]; then
+  echo "FAIL [HTTP/3]: no QUIC client available" >&2
+  exit 1
 fi
 
 mkdir -p "${WORK_DIR}/certs" "${WORK_DIR}/logs"
@@ -225,6 +231,8 @@ if [ -n "${QUIC_CLIENT_BIN}" ]; then
   OUT="$("${QUIC_CLIENT_BIN}" 127.0.0.1 19443 public.example.com)"
   assert_match "HTTP/3 QUIC" "${OUT}" 'proto=HTTP/3\.0 .*ja4=q13d[0-9]{4}h3_[0-9a-f]{12}_[0-9a-f]{12}'
   TESTED_H3=1
+else
+  echo "SKIP [HTTP/3]: no QUIC client available"
 fi
 
 # 5. Selective SNI (default_server off, non-default on)
@@ -247,7 +255,7 @@ if [ "${IS_LIBRESSL}" -eq 0 ]; then
   assert_match "PSK resumed handshake" "${RESUMED_LINE}" 'reused=r .*ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
 fi
 
-# 7. ECH (TCP and HTTP/3) when OpenSSL 4.0+ is used
+# 8. ECH (TCP and HTTP/3) when OpenSSL 4.0+ is used
 if [ "${HAS_ECH}" -eq 1 ]; then
   OUT="$("${WORK_DIR}/tls_ech_client" 127.0.0.1 19443 secret.example.com "${ECH_B64}" public.example.com 0 | grep '^srv=')"
   assert_match "TCP + ECH" "${OUT}" 'srv=secret .*ech=SUCCESS outer=public\.example\.com ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
@@ -258,13 +266,13 @@ if [ "${HAS_ECH}" -eq 1 ]; then
   fi
 fi
 
-# 8. Reload safety check
+# 9. Reload safety check
 "${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx.conf" -s reload
 sleep 0.5
 OUT="$(curl -fsSk --http2 --resolve public.example.com:19443:127.0.0.1 https://public.example.com:19443/after-reload)"
 assert_match "Post-reload HTTP/2" "${OUT}" 'proto=HTTP/2\.0 .*ja4=t13d[0-9]{4}h2_[0-9a-f]{12}_[0-9a-f]{12}'
 
-# 9. Verify JSON access log entries are valid JSON with expected JA4 fields
+# 10. Verify JSON access log entries are valid JSON with expected JA4 fields
 python3 - "${WORK_DIR}/logs/access.log" "${TESTED_H3}" <<'PY'
 import json, re, sys
 
@@ -290,7 +298,7 @@ else:
     print(f"PASS [JSON access log]: validated {len(entries)} JSON log lines (HTTP/2 ja4={h2[0]['ja4']})")
 PY
 
-# 10. Verify nginx -t rejects $ssl_ja4print* usage when ssl_ja4print on; is not enabled anywhere
+# 11. Verify nginx -t rejects $ssl_ja4print* usage when ssl_ja4print on; is not enabled anywhere
 cat > "${WORK_DIR}/nginx-missing-enable-log.conf" <<EOF
 ${LOAD_MODULE_LINE}
 worker_processes 1;
@@ -359,5 +367,98 @@ http {
 EOF
 "${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx-unused.conf" -t >/dev/null 2>&1
 echo "PASS [nginx -t allows dormant module when neither ssl_ja4print on nor \$ssl_ja4print* is used]"
+
+# 12. Unload a dynamic module without restarting the master, then load it again.
+# This exercises the lifetime of the SSL ex_data index across dlclose().
+if [ -n "${DYNAMIC_MODULE_SO}" ]; then
+  cp "${WORK_DIR}/nginx.conf" "${WORK_DIR}/nginx-with-module.conf"
+  cat > "${WORK_DIR}/nginx.conf" <<EOF
+worker_processes 1;
+pid ${WORK_DIR}/nginx.pid;
+error_log ${WORK_DIR}/logs/error.log notice;
+events { worker_connections 128; }
+http {
+    client_body_temp_path ${WORK_DIR}/client_body_temp;
+    proxy_temp_path ${WORK_DIR}/proxy_temp;
+    fastcgi_temp_path ${WORK_DIR}/fastcgi_temp;
+    uwsgi_temp_path ${WORK_DIR}/uwsgi_temp;
+    scgi_temp_path ${WORK_DIR}/scgi_temp;
+    server {
+        listen 127.0.0.1:19443 ssl;
+        server_name public.example.com;
+        ssl_certificate ${WORK_DIR}/certs/public.crt;
+        ssl_certificate_key ${WORK_DIR}/certs/public.key;
+        location / { return 200 "module-unloaded\n"; }
+    }
+}
+EOF
+  wait_for_tls_response() {
+    local regex="$1"
+    local out=""
+    for _ in {1..50}; do
+      if out="$(curl -fsSk --max-time 2 --http1.1 -H 'Connection: close' \
+        --resolve public.example.com:19443:127.0.0.1 \
+        https://public.example.com:19443/module-reload 2>/dev/null)" &&
+        printf '%s' "${out}" | grep -Eq "${regex}"; then
+        printf '%s' "${out}"
+        return 0
+      fi
+      sleep 0.1
+    done
+    echo "FAIL [dynamic module reload]: no matching TLS response" >&2
+    cat "${WORK_DIR}/logs/error.log" >&2
+    return 1
+  }
+
+  # During a graceful reload, old and new workers can both accept connections.
+  # Wait until the previous worker processes have exited before asserting that
+  # every subsequent TLS connection uses the new configuration.
+  MASTER_PID="$(cat "${WORK_DIR}/nginx.pid")"
+  reload_and_wait() {
+    local old_workers
+    old_workers="$(pgrep -P "${MASTER_PID}" -f 'nginx: worker process')"
+    "${NGINX_BIN}" -p "${WORK_DIR}" -c "${WORK_DIR}/nginx.conf" -s reload
+
+    local pid
+    for pid in ${old_workers}; do
+      for _ in {1..100}; do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+          break
+        fi
+        sleep 0.1
+      done
+      if kill -0 "${pid}" 2>/dev/null; then
+        echo "FAIL [dynamic module reload]: previous worker ${pid} did not exit" >&2
+        cat "${WORK_DIR}/logs/error.log" >&2
+        return 1
+      fi
+    done
+  }
+
+  reload_and_wait
+  OUT="$(wait_for_tls_response '^module-unloaded$')"
+  assert_match "dynamic module unloaded" "${OUT}" '^module-unloaded$'
+
+  # Make fresh TLS connections and close them so SSL_free() runs after reload.
+  for _ in {1..3}; do
+    OUT="$(curl -fsSk --max-time 2 --http1.1 -H 'Connection: close' \
+      --resolve public.example.com:19443:127.0.0.1 \
+      https://public.example.com:19443/module-unloaded)"
+    assert_match "TLS after module unload" "${OUT}" '^module-unloaded$'
+  done
+
+  mv "${WORK_DIR}/nginx-with-module.conf" "${WORK_DIR}/nginx.conf"
+  reload_and_wait
+  OUT="$(wait_for_tls_response 'srv=public .*ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}')"
+  assert_match "dynamic module loaded again" "${OUT}" 'srv=public .*ja4=t13d[0-9]{4}h1_[0-9a-f]{12}_[0-9a-f]{12}'
+  sleep 0.5
+
+  if [ "$(cat "${WORK_DIR}/nginx.pid")" != "${MASTER_PID}" ] ||
+    grep -Eq 'worker process .* exited on signal|segmentation fault' "${WORK_DIR}/logs/error.log"; then
+    echo "FAIL [dynamic module reload]: master restarted or worker crashed" >&2
+    cat "${WORK_DIR}/logs/error.log" >&2
+    exit 1
+  fi
+fi
 
 echo "All E2E tests passed!"

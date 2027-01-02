@@ -116,6 +116,8 @@ When multiple `server` blocks share a listening address via SNI or ECH, enabling
 
 On plain HTTP connections, when `ssl_ja4print off;`, or if ClientHello could not be parsed, these variables evaluate to empty (`""` with `log_format ... escape=json`, or `-` in default nginx `log_format`).
 
+Following the JA4 specification, the SNI marker is `d` when the SNI extension is present and `i` when it is absent, regardless of the extension value.
+
 ## Configuration Example (JSON Access Log)
 
 ```nginx
@@ -194,7 +196,7 @@ http {
 
 - Each new TLS 1.3 connection (even when resuming via PSK, `$ssl_session_reused = r`) sends a fresh ClientHello, so `msg_callback` captures it accurately.
 - Because a resumed TLS 1.3 ClientHello includes the `pre_shared_key` extension (`0x0029`), the extension count increases by 1 and `ja4_c` differs from the initial full handshake (e.g., `t13d0310h1_55b375c5d22e_6bcdba30a371` on full handshake vs. `t13d0311h1_55b375c5d22e_8540a30f7e13` on PSK resumption with `0029` added).
-- Multiplexed requests on the same HTTP/2 or HTTP/3 connection reuse the cached 36-byte JA4 string on the connection's `SSL` ex_data without recomputing SHA-256.
+- Multiplexed requests on the same HTTP/2 or HTTP/3 connection reuse the cached 36-byte JA4 string via the connection's `SSL` ex_data without recomputing SHA-256. The parsed data is owned by nginx's connection pool, not by a process-global OpenSSL free callback, so dynamic modules can be unloaded on reload safely.
 
 ### Callback Ownership Note
 
@@ -208,19 +210,31 @@ Unit tests (`src/ja4_parser.c` with AddressSanitizer & UndefinedBehaviorSanitize
 make test
 ```
 
+Fuzz the raw ClientHello parser and all fingerprint formats with Clang/libFuzzer, ASan and UBSan (requires Clang's sanitizer runtime and Python 3; default duration 30 seconds):
+
+```sh
+make fuzz
+# Optional longer run:
+make fuzz FUZZ_SECONDS=300
+```
+
 Code style check (Google Style Guide via `clang-format`):
 
 ```sh
 make format-check
 ```
 
-End-to-end tests (HTTP/1.1, HTTP/2, HTTP/3, ECH, SNI, PSK resumption, plain HTTP, reload, JSON log):
+End-to-end tests (HTTP/1.1, HTTP/2, HTTP/3, ECH, SNI, PSK resumption, plain HTTP, reload, dynamic module unload/reload, JSON log):
 
 ```sh
 NGINX_BIN=/path/to/nginx \
 OPENSSL_PREFIX=/path/to/openssl \
   ./tests/e2e/run_e2e.sh
 ```
+
+The CI matrix tests static and dynamic builds against the latest OpenSSL release, the latest OpenSSL LTS series, and LibreSSL. For LibreSSL, CI builds the QUIC client with the runner's OpenSSL and passes it as `QUIC_CLIENT_BIN` to exercise HTTP/3. Set `REQUIRE_HTTP3=1` to make a missing QUIC client a test failure rather than a skip.
+
+OpenSSL LTS series changes are tracked by Renovate using OpenSSL's official [release metadata](https://github.com/openssl/release-metadata), and LTS patch releases are tracked independently from the latest OpenSSL release.
 
 ## Specification Reference
 

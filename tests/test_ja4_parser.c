@@ -624,21 +624,21 @@ static void test_sni_and_empty_ext_cases(void) {
   buf_t exts, ch;
   ja4_parsed_t* p;
 
-  /* IPv4 literal in SNI -> 'i' */
+  /* JA4 marks SNI extension presence, even for IP literals. */
   buf_init(&exts);
   buf_ext_sni(&exts, "192.0.2.1");
   build_client_hello(&ch, 0x0303, ciphers, 1, &exts, 1);
   p = ja4_parse_client_hello(ch.data, ch.len, JA4_PROTO_TCP, NULL);
   ASSERT_TRUE(p != NULL, "IPv4 SNI parsed");
-  ASSERT_EQ_INT(ja4_get_fingerprint(p)[3], 'i', "IPv4 literal SNI -> 'i'");
+  ASSERT_EQ_INT(ja4_get_fingerprint(p)[3], 'd', "IPv4 literal SNI -> 'd'");
   /* Only SNI extension -> ext count is 01, ja4_c is 000000000000, ja4_c_o
    * hashes 0000 */
   {
     char exp_b[13], exp_co[13], exp_fp[64], exp_fpo[64];
     sha256_hex12("002f", exp_b);
     sha256_hex12("0000", exp_co);
-    snprintf(exp_fp, sizeof(exp_fp), "t12i010100_%s_000000000000", exp_b);
-    snprintf(exp_fpo, sizeof(exp_fpo), "t12i010100_%s_%s", exp_b, exp_co);
+    snprintf(exp_fp, sizeof(exp_fp), "t12d010100_%s_000000000000", exp_b);
+    snprintf(exp_fpo, sizeof(exp_fpo), "t12d010100_%s_%s", exp_b, exp_co);
     ASSERT_STREQ(ja4_get_fingerprint(p), exp_fp,
                  "SNI-only JA4 has 000000000000 for ja4_c");
     ASSERT_STREQ(ja4_get_fingerprint_o(p), exp_fpo,
@@ -648,13 +648,13 @@ static void test_sni_and_empty_ext_cases(void) {
   buf_free(&ch);
   buf_free(&exts);
 
-  /* IPv6 literal (plain and bracketed) in SNI -> 'i' */
+  /* IPv6 literal (plain and bracketed) in SNI -> 'd' */
   buf_init(&exts);
   buf_ext_sni(&exts, "2001:db8::1");
   build_client_hello(&ch, 0x0303, ciphers, 1, &exts, 1);
   p = ja4_parse_client_hello(ch.data, ch.len, JA4_PROTO_TCP, NULL);
-  ASSERT_TRUE(p != NULL && ja4_get_fingerprint(p)[3] == 'i',
-              "IPv6 literal SNI -> 'i'");
+  ASSERT_TRUE(p != NULL && ja4_get_fingerprint(p)[3] == 'd',
+              "IPv6 literal SNI -> 'd'");
   ja4_parsed_free(p);
   buf_free(&ch);
   buf_free(&exts);
@@ -663,8 +663,19 @@ static void test_sni_and_empty_ext_cases(void) {
   buf_ext_sni(&exts, "[::1]");
   build_client_hello(&ch, 0x0303, ciphers, 1, &exts, 1);
   p = ja4_parse_client_hello(ch.data, ch.len, JA4_PROTO_TCP, NULL);
-  ASSERT_TRUE(p != NULL && ja4_get_fingerprint(p)[3] == 'i',
-              "Bracketed IPv6 literal SNI -> 'i'");
+  ASSERT_TRUE(p != NULL && ja4_get_fingerprint(p)[3] == 'd',
+              "Bracketed IPv6 literal SNI -> 'd'");
+  ja4_parsed_free(p);
+  buf_free(&ch);
+  buf_free(&exts);
+
+  /* An empty SNI extension still indicates SNI presence. */
+  buf_init(&exts);
+  buf_ext(&exts, 0x0000, NULL, 0);
+  build_client_hello(&ch, 0x0303, ciphers, 1, &exts, 1);
+  p = ja4_parse_client_hello(ch.data, ch.len, JA4_PROTO_TCP, NULL);
+  ASSERT_TRUE(p != NULL && ja4_get_fingerprint(p)[3] == 'd',
+              "empty SNI extension -> 'd'");
   ja4_parsed_free(p);
   buf_free(&ch);
   buf_free(&exts);

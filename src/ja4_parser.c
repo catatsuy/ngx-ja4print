@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
 // Clean-room TLS ClientHello parser and JA4 fingerprint calculator.
-// Independent of nginx; depends only on standard C library, POSIX inet_pton,
-// and OpenSSL EVP SHA-256.
+// Independent of nginx; depends only on the standard C library and OpenSSL
+// EVP SHA-256.
 
 #include "ja4_parser.h"
 
-#include <arpa/inet.h>
 #include <openssl/evp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,52 +90,7 @@ static int version_rank(uint16_t v, const char** code_out) {
   }
 }
 
-static int is_ip_literal(const uint8_t* name, size_t name_len) {
-  if (name_len == 0 || name_len > 64) {
-    return 0;
-  }
-
-  const uint8_t* start = name;
-  size_t len = name_len;
-  if (len >= 2 && start[0] == '[' && start[len - 1] == ']') {
-    start++;
-    len -= 2;
-    if (len == 0) {
-      return 0;
-    }
-  }
-
-  char tmp[65];
-  memcpy(tmp, start, len);
-  tmp[len] = '\0';
-
-  struct in_addr v4;
-  if (inet_pton(AF_INET, tmp, &v4) == 1) {
-    return 1;
-  }
-
-  struct in6_addr v6;
-  if (inet_pton(AF_INET6, tmp, &v6) == 1) {
-    return 1;
-  }
-
-  return 0;
-}
-
-static int is_valid_hostname_bytes(const uint8_t* name, size_t name_len) {
-  if (name_len == 0) {
-    return 0;
-  }
-  for (size_t i = 0; i < name_len; i++) {
-    if (name[i] <= 0x20U || name[i] >= 0x7fU) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
-static ja4_status_t parse_ext_sni(const uint8_t* ep, size_t elen,
-                                  int* has_domain_out) {
+static ja4_status_t validate_ext_sni(const uint8_t* ep, size_t elen) {
   if (elen == 0) {
     return JA4_OK;
   }
@@ -154,19 +108,11 @@ static ja4_status_t parse_ext_sni(const uint8_t* ep, size_t elen,
     if (pos + 3U > elen) {
       return JA4_ERR_MALFORMED;
     }
-    uint8_t name_type = ep[pos];
     uint16_t name_len = read_u16_be(ep + pos + 1U);
     pos += 3U;
 
     if (pos + (size_t)name_len > elen) {
       return JA4_ERR_MALFORMED;
-    }
-
-    if (name_type == 0x00U && name_len > 0U) {
-      if (is_valid_hostname_bytes(ep + pos, name_len) &&
-          !is_ip_literal(ep + pos, name_len)) {
-        *has_domain_out = 1;
-      }
     }
 
     pos += (size_t)name_len;
@@ -419,7 +365,7 @@ ja4_parsed_t* ja4_parse_client_hello(const uint8_t* buf, size_t len,
   uint16_t n_exts_all = 0;
   uint16_t n_exts_sorted = 0;
   uint16_t n_sigalgs = 0;
-  int has_domain_sni = 0;
+  int has_sni = 0;
   int alpn_set = 0;
   char alpn_chars[2] = {'0', '0'};
   int sv_seen_non_grease = 0;
@@ -472,7 +418,9 @@ ja4_parsed_t* ja4_parse_client_hello(const uint8_t* buf, size_t len,
         }
 
         if (etype == kTlsExtServerName) {
-          st = parse_ext_sni(ep, elen, &has_domain_sni);
+          // JA4 encodes the presence of the SNI extension, not its value.
+          has_sni = 1;
+          st = validate_ext_sni(ep, elen);
           if (st != JA4_OK) {
             goto fail;
           }
@@ -573,7 +521,7 @@ ja4_parsed_t* ja4_parse_client_hello(const uint8_t* buf, size_t len,
   parsed->ja4_a[0] = normalize_proto(proto);
   parsed->ja4_a[1] = ver_code[0];
   parsed->ja4_a[2] = ver_code[1];
-  parsed->ja4_a[3] = has_domain_sni ? 'd' : 'i';
+  parsed->ja4_a[3] = has_sni ? 'd' : 'i';
   parsed->ja4_a[4] = (char)('0' + (capped_ciphers / 10U));
   parsed->ja4_a[5] = (char)('0' + (capped_ciphers % 10U));
   parsed->ja4_a[6] = (char)('0' + (capped_exts / 10U));
